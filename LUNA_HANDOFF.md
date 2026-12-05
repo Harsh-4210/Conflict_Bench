@@ -14,9 +14,9 @@
 |---|---|---|---|
 | 0 | Inventory and user-run evidence | Source inventory recorded | Await Harsh's Docker/dry-run/smoke output |
 | 1 | Runtime and training plumbing | Consolidation already implemented | Await Harsh's runtime validation |
-| 2 | Base/legacy model evaluation | Selection/provenance support implemented | Tests and all model measurements pending |
+| 2 | Base/legacy model evaluation | Selection/provenance support implemented | CPU tests passed. Model measurements pending. |
 | 3 | Redesigned training experiment | Existing pipeline available | Await phase 1 and base measurements |
-| 4 | Multi-step timing and model agents | Deferral reference strategy implemented | Tests, timed semantics, transcripts and model agents pending |
+| 4 | Multi-step timing and model agents | Deferral reference strategy passed CPU tests | Timed semantics, transcripts and model agents pending |
 | 5 | Conventional packaging | Pending | Begin after evaluation changes are reviewed and verification is supplied |
 | 6 | Variety and stronger holdouts | Pending | Preserve test_v1; create a new version |
 | 7 | Spoofed-authority scenarios | Pending | Design/trust contract and new version required |
@@ -24,8 +24,8 @@
 | 9 | Genuine ambiguity/escalation | Pending | Versioned resolver/scoring contract required |
 | 10 | Private benchmark/live publication | Existing tooling; deployment pending | Explicit publication access/authorization and private set |
 | 11 | Documentation/demo/write-up | Phase-wise handoff updated | Measured results and extension evidence pending |
-| 12 | CI/provenance/config robustness | Provenance/config hardening and single-step journaling/resume implemented | User-run tests, richer revisions and further integration pending |
-| 13 | Review, GitHub integration/release | Integrity batch `6f6e651` and resume batch `dc2935e` source pushed | Tests/independent post-fix approval pending; no merge/publication |
+| 12 | CI/provenance/config robustness | CPU tests passed for provenance, config and single-step resume | Manual resume check, richer revisions and integration pending |
+| 13 | Review, GitHub integration/release | Source pushed and CPU suite passed at `ccb22f8` | Independent post-fix approval and release pending |
 
 Detailed action checkboxes, dependencies and acceptance conditions follow below. The crosswalk at the end retains every original blueprint item. See [docs/LUNA_PROGRESS.md](docs/LUNA_PROGRESS.md) for files, commands and commit evidence.
 
@@ -370,9 +370,11 @@ Required work:
 - [ ] Harsh: execute the configuration boundary tests and supply results. Compatibility remains unverified.
 - [x] Add explicit task/version, scorer-source fingerprints (including the multi-step resolver), protocol settings/hash and separate ordered requested/scored scenario-selection hashes to summaries. New summaries retain the real raw dataset hash.
 - [x] Separate leaderboard rankings by dataset, task/version, scorer, protocol and selected scenarios; read historical prefixed hashes conservatively. Regression tests written; not executed.
-- [ ] Harsh: verify provenance/grouping tests. Hierarchy/model revision capture remains pending for later interfaces.
+- [x] Harsh verified provenance and leaderboard grouping in the full CPU suite at `ccb22f8`.
+- [ ] Capture hierarchy and immutable model revisions in evaluation metadata.
 - [x] Implement single-step per-scenario durable journaling, atomic final artifacts, explicit identity-checked `--resume`, truncated-tail recovery, process locking, scripted RNG restoration, handled/abandoned attempt counts, strict frame validation and a durable completion marker for leaderboard visibility. Preserve start-of-run scorer identity, include model seeds and use separate dataset generation temp files. Reject accidental overwrites and implicit migration of legacy runs. Regression tests written; not executed.
-- [ ] Harsh: verify interruption/restart, no-op completed resume, mismatched-identity refusal, random-strategy continuation and competing-writer protection. Model/API stochastic continuation is not bit-identical replay; immutable model/hierarchy revisions and multi-step resumption remain open.
+- [x] Harsh verified the CPU regressions for interruption, completed resume, mismatched identity, scripted RNG continuation and writer locking at `ccb22f8`.
+- [ ] Run the optional manual resume exercise and implement multi-step resumption. Model and API sampling resumes may produce different samples than an uninterrupted run.
 - [ ] Recheck OpenEnv session isolation and ground-truth hiding, parser robustness, app escaping, scoring monotonicity and baseline thresholds after contract changes.
 - [ ] Prepare Python 3.11/3.12 verification commands consistent with CI. The previous local CPU venv used Python 3.14; do not assume that is the declared supported runtime for all dependencies.
 

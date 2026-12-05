@@ -6,21 +6,15 @@ Updated 5 December 2026. This is the live execution ledger for [the detailed pha
 
 ## User verification and test correction
 
-Harsh reported **629 passed, 1 failed, 1 skipped, and 1 warning** from `pytest -q --tb=short` on
-`4d4dd11`. The sole failure was in `test_wait_until_end_applies_nothing_until_the_final_turn`.
-The test blocked `ground_truth()` for the whole episode, including the environment's legitimate
-terminal diagnostics. The test now blocks that call only while the strategy chooses its next action.
-It checks the ordered apply actions and successful finish. The corrected suite is awaiting a rerun.
-The transcript did not include the documentation check result.
+Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
+`pytest -q --tb=short` after updating to `ccb22f8`. The run includes the corrected
+`test_wait_until_end_applies_nothing_until_the_final_turn` and the relative Markdown link check
+in `tests/test_docs.py`. The skip is the legacy inline prompt check. The warning is a pytest
+deprecation from the installed AnyIO plugin.
 
-To rerun from a fresh PowerShell window:
-
-```powershell
-Set-Location 'C:\Users\Harsh Jain\Desktop\PROJECTS\conflictbench'
-& .\.venv\Scripts\python.exe -m pytest -q tests/test_multistep_evaluate.py::test_wait_until_end_applies_nothing_until_the_final_turn
-& .\.venv\Scripts\python.exe -m pytest -q --tb=short
-& .\.venv\Scripts\python.exe scripts/check_links.py
-```
+The previous run at `4d4dd11` had one failure because the test blocked `ground_truth()` during
+the environment's terminal diagnostics. Commit `ccb22f8` narrowed the restriction to the strategy's
+action selection. The manual resume exercise and GPU validation remain open.
 
 The manual resume commands require the repository as the working directory. A new PowerShell window
 does not carry over `$cbPython` or `$cbRun`. The block below sets its own working directory and run name,
@@ -39,8 +33,8 @@ pushed to `origin/feat/future-scope`. Plan: [resumable evaluation](superpowers/p
 | Process lock and scripted RNG continuation | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
 | Exclude explicitly incomplete summaries from rankings | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
 | Manual resume exercise | Commands corrected for a fresh PowerShell window | Awaiting Harsh's run |
-| Source review | Findings addressed in source | No test execution or independent post-fix approval claimed |
-| Commit and push | Source delivered: `dc2935e` | Tests and post-fix independent approval remain pending |
+| Source review | Findings addressed in source | Independent post-fix approval pending |
+| Commit and push | Source delivered: `dc2935e` | Full CPU suite passed in Harsh's run at `ccb22f8` |
 
 Files: `scripts/evaluation_journal.py`, `scripts/evaluate.py`, `scripts/backends.py`,
 `scripts/make_leaderboard.py`, `tests/test_evaluation_resume.py`, result/benchmark docs and phase tracking.
@@ -98,12 +92,12 @@ Pushed to `origin/feat/future-scope`. Plan: [evaluation integrity](superpowers/p
 | Item | Implementation | Verification | Files / evidence |
 |---|---|---|---|
 | Phase 0: source inventory | Implemented | Read-only inventory recorded | Feature branch at handoff; unrelated `.claude/` preserved |
-| Phase 2: selected-scenario metadata | Implemented | AWAITING_HARSH_RUN | `scripts/evaluate.py`, `tests/test_evaluate.py` |
-| Phase 4: `wait_until_end` baseline | Implemented | Test fixture corrected after one failure. Rerun pending. | `scripts/evaluate_multistep.py`, `tests/test_multistep_evaluate.py` |
-| Phase 12: scorer/task/protocol provenance | Implemented | AWAITING_HARSH_RUN | `scripts/provenance.py`, both evaluators, leaderboard; requested and actually scored subsets have separate hashes |
-| Phase 12: config boundary hardening | Implemented | AWAITING_HARSH_RUN | `training/config.py`, override parsing, `tests/test_training_config_boundaries.py` |
+| Phase 2: selected-scenario metadata | Implemented | CPU regression passed | `scripts/evaluate.py`, `tests/test_evaluate.py` |
+| Phase 4: `wait_until_end` baseline | Implemented | Corrected regression passed | `scripts/evaluate_multistep.py`, `tests/test_multistep_evaluate.py` |
+| Phase 12: scorer/task/protocol provenance | Implemented | CPU regressions passed | `scripts/provenance.py`, both evaluators, leaderboard |
+| Phase 12: config boundary hardening | Implemented | CPU regressions passed | `training/config.py`, override parsing, `tests/test_training_config_boundaries.py` |
 | Phase 11: phase-wise plan | Implemented | Document review pending | `LUNA_HANDOFF.md`: 14 phases, detailed checkboxes and all original blueprint IDs retained |
-| Phase 13: current-batch source push | Implemented and pushed | Tests and independent final verdict remain pending | `6f6e651`; review findings addressed, source self-review recorded |
+| Phase 13: evaluation integrity source push | Implemented and pushed | CPU suite passed. Independent final verdict pending. | `6f6e651` and `ccb22f8` |
 
 ## Harsh: commands for this batch
 
@@ -138,8 +132,8 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 - Phase 9: genuine ambiguity and meaningful escalation remain pending.
 - Phase 10: fresh private set and live publication remain pending; publication requires authorization.
 - Phase 11: public README/architecture/demo/write-up updates await implementation and measurement evidence.
-- Phase 12: single-step durable/resumable evaluation source is now implemented, awaiting Harsh's checks. Richer model/hierarchy revisions, multi-step resumption, packaging CI and further integration remain pending.
-- Phase 13: implementation commit `6f6e651` is pushed; user verification and independent final approval remain open. Release, PR merge and HF publication are not authorized by a normal feature-branch push.
+- Phase 12: CPU verification passed for single-step resume, provenance and config validation. Manual resume, richer model and hierarchy revisions, multi-step resumption and packaging CI remain open.
+- Phase 13: source changes are on the feature branch and the CPU suite passed at `ccb22f8`. Independent post-fix approval and release remain open.
 
 ## Decisions and limitations
 
@@ -160,5 +154,5 @@ All four were addressed with source changes and additional unexecuted regression
 reached its usage limit before a final verdict; no independent approval is claimed. The implementation
 received an additional source/diff self-review, with no execution. Commit `6f6e651` was pushed successfully
 to `feat/future-scope` (Git reported remote update `1efb0fa..6f6e651`). This closes source delivery for
-this batch, not test verification, independent final approval or the whole release phase. Keep all
-user-run verification entries open until actual results arrive.
+this batch. Harsh subsequently verified the CPU suite at `ccb22f8`. Independent final approval and
+the release phase remain open.

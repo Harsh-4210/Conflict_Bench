@@ -72,9 +72,9 @@ published; a file edit during the run cannot silently relabel its scores.
 
 Final `completions.jsonl` and `summary.json` retain their existing schemas with added `run_status`,
 `failed_attempts` and `abandoned_attempts`. The leaderboard requires the durable completion marker for
-journaled runs, so a crash between summary publication and marking completion cannot expose a partial
-commit. It also ignores explicitly non-complete summaries. The new journal/resume
-tests are written but unexecuted; actual behavior remains awaiting Harsh's verification.
+journaled runs. If the process stops between publishing the summary and marking completion, the
+leaderboard omits that run. Harsh's CPU suite passed at `ccb22f8`, including the journal and resume
+regressions. See [the progress ledger](../docs/LUNA_PROGRESS.md) for the manual verification status.
 
 Setup for the CPU rows: Python 3.10+ and `pip install -r requirements-dev.txt` (needs no torch).
 
