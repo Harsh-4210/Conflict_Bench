@@ -17,7 +17,7 @@
 - [x] Integrate journaling and `--resume` into `scripts/evaluate.py`; keep final artifact output and summary statistics compatible.
 - [x] Add strategy RNG save/restore hooks in `scripts/backends.py`.
 - [x] Obtain read-only code review of this batch and the previous integrity changes; handle concrete findings without executing tests. Important/Minor findings addressed; no independent post-fix approval claimed.
-- [ ] Update phase tracker, docs and exact manual verification commands; commit and push the source batch with verification pending.
+- [x] Update phase tracker, docs and exact manual verification commands; commit and push source batch `dc2935e` to `origin/feat/future-scope`, with verification pending.
 
 ## Review focus
 

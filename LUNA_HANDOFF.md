@@ -25,7 +25,7 @@
 | 10 | Private benchmark/live publication | Existing tooling; deployment pending | Explicit publication access/authorization and private set |
 | 11 | Documentation/demo/write-up | Phase-wise handoff updated | Measured results and extension evidence pending |
 | 12 | CI/provenance/config robustness | Provenance/config hardening and single-step journaling/resume implemented | User-run tests, richer revisions and further integration pending |
-| 13 | Review, GitHub integration/release | Current batch source pushed: `6f6e651` | Tests/independent final approval pending; no merge/publication |
+| 13 | Review, GitHub integration/release | Integrity batch `6f6e651` and resume batch `dc2935e` source pushed | Tests/independent post-fix approval pending; no merge/publication |
 
 Detailed action checkboxes, dependencies and acceptance conditions follow below. The crosswalk at the end retains every original blueprint item. See [docs/LUNA_PROGRESS.md](docs/LUNA_PROGRESS.md) for files, commands and commit evidence.
 
@@ -381,6 +381,7 @@ Required work:
 ## Phase 13 — Final integration and reproducible release (R13)
 
 - [x] Deliver the first source batch in commit `6f6e651` on `origin/feat/future-scope`: provenance, deferral reference, config boundaries, tests and phased tracking. Review findings addressed and source self-review completed; tests and independent final approval remain pending.
+- [x] Deliver durable/resumable evaluation in commit `dc2935e` on `origin/feat/future-scope`. Source review findings addressed; tests, GPU evidence and independent post-fix approval remain pending.
 
 - [ ] Review the complete diff and obtain a fresh code review for substantial changes. Reconcile every important finding, with tests prepared for Harsh to execute.
 - [ ] Keep commits focused; do not bundle secrets, `.claude/`, model weights, private datasets, local caches or unrelated worktrees.

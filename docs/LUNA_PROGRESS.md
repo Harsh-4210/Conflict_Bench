@@ -6,7 +6,8 @@ Updated 5 December 2026. This is the live execution ledger for [the detailed pha
 
 ## December batch: durable/resumable evaluation (Phase 12)
 
-Starting commit: `129ed5e`. Plan: [resumable evaluation](superpowers/plans/2026-12-05-resumable-evaluation.md).
+Starting commit: `129ed5e`. Implementation: [`dc2935e`](https://github.com/Harsh-4210/Conflict_Bench/commit/dc2935e),
+pushed to `origin/feat/future-scope`. Plan: [resumable evaluation](superpowers/plans/2026-12-05-resumable-evaluation.md).
 
 | Task | Source status | Verification |
 |---|---|---|
@@ -17,7 +18,7 @@ Starting commit: `129ed5e`. Plan: [resumable evaluation](superpowers/plans/2026-
 | Exclude explicitly incomplete summaries from rankings | Implemented | AWAITING_HARSH_RUN |
 | Regression cases for failure/continuation and preservation | Written before implementation | Not executed |
 | Source review | Findings addressed in source | No test execution or independent post-fix approval claimed |
-| Commit and push | IN_PROGRESS | Record source delivery below |
+| Commit and push | Source delivered: `dc2935e` | Tests and post-fix independent approval remain pending |
 
 Files: `scripts/evaluation_journal.py`, `scripts/evaluate.py`, `scripts/backends.py`,
 `scripts/make_leaderboard.py`, `tests/test_evaluation_resume.py`, result/benchmark docs and phase tracking.
@@ -60,6 +61,10 @@ with regression cases written (unexecuted):
 The review's Minor numeric difficulty-key conversion issue was also addressed: reject pathological
 decimal strings before Python's conversion limit and report ConfigError. This preserves config-error
 handling across supported Python versions. No independent post-fix verdict or passing test is claimed.
+
+Delivery evidence: Git reported `129ed5e..dc2935e` pushed to `feat/future-scope`. No tests, model
+evaluation, GPU command or image build was executed in this batch. Source delivery does not close
+the full phase; verification remains Harsh-owned.
 
 ## Previous batch: evaluation integrity
 
