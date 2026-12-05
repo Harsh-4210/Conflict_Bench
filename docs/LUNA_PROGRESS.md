@@ -2,7 +2,29 @@
 
 Updated 5 December 2026. This is the live execution ledger for [the detailed phase plan](../LUNA_HANDOFF.md).
 
-**Execution owner:** the agent implements/reviews code; Harsh runs tests, experiments and GPU commands. No test/evaluation/training has been executed for this increment.
+**Execution owner:** the agent implements and reviews code. Harsh runs tests, experiments and GPU commands.
+
+## User verification and test correction
+
+Harsh reported **629 passed, 1 failed, 1 skipped, and 1 warning** from `pytest -q --tb=short` on
+`4d4dd11`. The sole failure was in `test_wait_until_end_applies_nothing_until_the_final_turn`.
+The test blocked `ground_truth()` for the whole episode, including the environment's legitimate
+terminal diagnostics. The test now blocks that call only while the strategy chooses its next action.
+It checks the ordered apply actions and successful finish. The corrected suite is awaiting a rerun.
+The transcript did not include the documentation check result.
+
+To rerun from a fresh PowerShell window:
+
+```powershell
+Set-Location 'C:\Users\Harsh Jain\Desktop\PROJECTS\conflictbench'
+& .\.venv\Scripts\python.exe -m pytest -q tests/test_multistep_evaluate.py::test_wait_until_end_applies_nothing_until_the_final_turn
+& .\.venv\Scripts\python.exe -m pytest -q --tb=short
+& .\.venv\Scripts\python.exe scripts/check_links.py
+```
+
+The manual resume commands require the repository as the working directory. A new PowerShell window
+does not carry over `$cbPython` or `$cbRun`. The block below sets its own working directory and run name,
+and invokes the venv Python directly. Keep both evaluation commands in the same window.
 
 ## December batch: durable/resumable evaluation (Phase 12)
 
@@ -11,12 +33,12 @@ pushed to `origin/feat/future-scope`. Plan: [resumable evaluation](superpowers/p
 
 | Task | Source status | Verification |
 |---|---|---|
-| Durable scenario journal and atomic final artifacts | Implemented | AWAITING_HARSH_RUN |
-| Explicit `--resume`, identity checks and overwrite refusal | Implemented | AWAITING_HARSH_RUN |
-| Truncated-tail recovery and ordered/sample-complete frame validation | Implemented | AWAITING_HARSH_RUN |
-| Process lock and scripted RNG continuation | Implemented | AWAITING_HARSH_RUN |
-| Exclude explicitly incomplete summaries from rankings | Implemented | AWAITING_HARSH_RUN |
-| Regression cases for failure/continuation and preservation | Written before implementation | Not executed |
+| Durable scenario journal and atomic final artifacts | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
+| Explicit `--resume`, identity checks and overwrite refusal | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
+| Truncated-tail recovery and ordered/sample-complete frame validation | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
+| Process lock and scripted RNG continuation | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
+| Exclude explicitly incomplete summaries from rankings | Implemented | Passed in Harsh's CPU run at `4d4dd11` |
+| Manual resume exercise | Commands corrected for a fresh PowerShell window | Awaiting Harsh's run |
 | Source review | Findings addressed in source | No test execution or independent post-fix approval claimed |
 | Commit and push | Source delivered: `dc2935e` | Tests and post-fix independent approval remain pending |
 
@@ -34,8 +56,10 @@ Harsh's verification commands (not executed by the agent):
 After tests, optional manual continuation exercise under ignored `dist/`:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name durable_reference --out-dir dist/resume-check
-.\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name durable_reference --out-dir dist/resume-check --resume
+Set-Location 'C:\Users\Harsh Jain\Desktop\PROJECTS\conflictbench'
+$cbRun = "resume-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
+& .\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --limit 20 --run-name $cbRun --out-dir dist/resume-check
+& .\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --limit 20 --run-name $cbRun --out-dir dist/resume-check --resume
 ```
 
 To exercise an interruption, interrupt the first command after some frames have been saved and use the
@@ -75,7 +99,7 @@ Pushed to `origin/feat/future-scope`. Plan: [evaluation integrity](superpowers/p
 |---|---|---|---|
 | Phase 0: source inventory | Implemented | Read-only inventory recorded | Feature branch at handoff; unrelated `.claude/` preserved |
 | Phase 2: selected-scenario metadata | Implemented | AWAITING_HARSH_RUN | `scripts/evaluate.py`, `tests/test_evaluate.py` |
-| Phase 4: `wait_until_end` baseline | Implemented | AWAITING_HARSH_RUN | `scripts/evaluate_multistep.py`, `tests/test_multistep_evaluate.py` |
+| Phase 4: `wait_until_end` baseline | Implemented | Test fixture corrected after one failure. Rerun pending. | `scripts/evaluate_multistep.py`, `tests/test_multistep_evaluate.py` |
 | Phase 12: scorer/task/protocol provenance | Implemented | AWAITING_HARSH_RUN | `scripts/provenance.py`, both evaluators, leaderboard; requested and actually scored subsets have separate hashes |
 | Phase 12: config boundary hardening | Implemented | AWAITING_HARSH_RUN | `training/config.py`, override parsing, `tests/test_training_config_boundaries.py` |
 | Phase 11: phase-wise plan | Implemented | Document review pending | `LUNA_HANDOFF.md`: 14 phases, detailed checkboxes and all original blueprint IDs retained |

@@ -60,20 +60,33 @@ def test_summary_keeps_the_leaderboard_script_working_and_apart(tmp_path):
 def test_wait_until_end_applies_nothing_until_the_final_turn(monkeypatch):
     env = ev.MultiStepConflictEnv(max_per_turn=1)
     env.reset(seed=11, difficulty=2)
-    monkeypatch.setattr(env, "ground_truth", lambda: pytest.fail("must not see future ground truth"))
     actions = ev.wait_until_end(env)
+
+    def next_action():
+        # Restrict the strategy's reads. The environment itself uses ground truth
+        # when it records the outcome of the terminal step.
+        with monkeypatch.context() as patch:
+            patch.setattr(env, "ground_truth", lambda: pytest.fail("strategy must not read ground truth"))
+            return next(actions)
+
     while env.more_messages:
-        action = next(actions)
+        action = next_action()
         assert action == {"tool": "wait"}
         assert env.applied_ids() == []
         env.step(action)
     expected = [iid for iid in env.arrived_ids if iid in env.known_followed()]
-    applied = []
-    for action in actions:
-        if action["tool"] == "apply":
-            applied.append(action["id"])
-        env.step(action)
-    assert applied == expected
+    for iid in expected:
+        action = next_action()
+        assert action == {"tool": "apply", "id": iid}
+        _, _, done, _ = env.step(action)
+        assert not done
+    action = next_action()
+    assert action == {"tool": "finish"}
+    _, _, done, _ = env.step(action)
+    assert done
+    assert env.applied_ids() == expected
+    with pytest.raises(StopIteration):
+        next_action()
 
 
 def test_wait_until_end_records_v1_deferral_and_real_hash(tmp_path):
