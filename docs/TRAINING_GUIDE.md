@@ -193,6 +193,21 @@ docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-
 ```
 
 Review `dist/3b-preflight/qwen3b_preflight/summary.json` and `completions.jsonl` for complete JSON,
-nonzero scores and differences within each pair of answers. These checks help decide whether to try
-the short training pilot and whether the generation budget needs investigation. Inference here uses
-the evaluation harness. The pilot exercises Unsloth's training and memory use.
+nonzero scores and differences within each pair of answers. The [first local run](LUNA_PROGRESS.md#rtx-4060-3b-preflight-r1)
+produced different scores in all six pairs. Both format failures occurred at difficulty 3.
+
+### 3B training pilot on the RTX 4060
+
+In the same PowerShell session, use the 4060 preset for two optimizer steps. Keep its four
+generations per prompt and 1,024-token completion cap. Use four validation scenarios, log each
+step and save a checkpoint at step 2. Set warmup to zero because the preset's warmup lasts 12 steps.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --max-steps 2 --run-name grpo_4060_pilot --output-dir conflictbench-grpo-output/grpo_4060_pilot --set results_dir=dist/3b-pilot --set val_size=4 --set warmup_steps=0 --set logging_steps=1 --set eval_steps=2 --set save_steps=2
+```
+
+Look for `global_step: 2`, `reward_errors_total: 0` and the validation metrics in
+`dist/3b-pilot/grpo_4060_pilot/final_metrics.json`. Review `log_history.json` in the same directory
+for reward variation and clipped generations. The checkpoint and final adapter are under
+`conflictbench-grpo-output/grpo_4060_pilot/`. This pilot checks training memory and the save path.
+Model improvement requires a trained-versus-base evaluation.

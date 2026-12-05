@@ -13,7 +13,7 @@
 | Phase | Scope | Implementation status | Verification / next dependency |
 |---|---|---|---|
 | 0 | Inventory and user-run evidence | Source inventory recorded | Await Harsh's Docker/dry-run/smoke output |
-| 1 | Runtime and training plumbing | 0.5B GPU smoke completed with checkpoint selection | 3B preflight, 3B memory fit and resume after interruption pending |
+| 1 | Runtime and training plumbing | 0.5B GPU smoke and 3B preflight verified | 3B training pilot and resume after interruption pending |
 | 2 | Base/legacy model evaluation | Selection/provenance support implemented | CPU tests passed. Model measurements pending. |
 | 3 | Redesigned training experiment | Existing pipeline available | Await phase 1 and base measurements |
 | 4 | Multi-step timing and model agents | Deferral reference strategy passed CPU tests | Timed semantics, transcripts and model agents pending |
@@ -138,10 +138,12 @@ Do not silently omit later tasks because the first GPU run takes time. Implement
 **Relevant files:** `docker/training/`, `requirements-train.txt`, `training/train_grpo.py`, `training/config.py`, `configs/grpo_*.yaml`, `tests/test_training_*.py`, `docs/TRAINING_GUIDE.md`.
 
 - [ ] Diagnose actual build/import/runtime errors from Harsh's logs before changing pins. Read the installed libraries' real signatures where relevant. Do not randomly upgrade the stack.
-- [ ] Validate the tokenizer path on smoke, 4060 and the larger difficulty-mix configs. Inspect per-difficulty generated/kept/dropped counts, real prompt-token lengths and whether completion budgets can fit complete answers.
+- [x] Validate the tokenizer path on the smoke and 4060 configs from Harsh's dry runs.
+- [ ] Validate the tokenizer path on the larger difficulty-mix configs. Inspect prompt retention and whether completion budgets fit complete answers.
 - [ ] Preserve the minimum-retention guard, split isolation, shared system/user prompt and exact composite reward. Never restore a character-count filter.
 - [x] Verify the 0.5B model load, scoring, validation at steps 5 and 10, checkpoint saves, selection by `eval_reward`, final validation and saved adapter from Harsh's artifacts.
-- [ ] Inspect 3B validation completions for truncation, JSON validity and reward variation before full training.
+- [x] Inspect 3B validation completions for truncation, JSON validity and reward variation. See the [3B preflight results](docs/LUNA_PROGRESS.md#rtx-4060-3b-preflight-r1).
+- [ ] Run the [two-step 3B training pilot](docs/TRAINING_GUIDE.md#3b-training-pilot-on-the-rtx-4060) to check memory fit, training reward variation, validation and checkpoint output with four generations per prompt.
 - [ ] Validate training resume after interruption.
 - [ ] Ensure the runtime's `pip check` succeeds. Refresh pins from a successful environment snapshot and align the training Space Dockerfile where appropriate. Record an image digest/ID and sufficient dependency information to recreate the run.
 - [ ] If 8 GB is insufficient, make the smallest measured adjustment: batch/group-compatible accumulation, prompt/completion budgets, LoRA size or tiny model for plumbing. Preserve at least two generations for GRPO. Do not claim the 3B experiment ran if only the 0.5B smoke ran.

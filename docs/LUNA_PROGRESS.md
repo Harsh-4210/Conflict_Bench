@@ -24,9 +24,21 @@ and `conflictbench-grpo-output/grpo_smoke/final/`. The runtime used PyTorch 2.10
 TRL 1.13.0, Transformers 4.57.6 and Unsloth 2026.10.6. The build reported manifest-list digest
 `sha256:f2aef73dcf824d298f2e2789a7b698c761c95a43cf97d01b7c56a384c38fd3c4`.
 
-Next, run the 3B tokenizer check and inspect sampled 3B base-model completions on a small validation
-set before the training pilot. The commands and output locations are in the
-[3B preflight](TRAINING_GUIDE.md#3b-preflight-on-the-rtx-4060).
+## RTX 4060 3B preflight (R1)
+
+At `48e1ec9`, the tokenizer kept all 120 training and 20 validation scenarios from `grpo_4060.yaml`.
+The longest prompts used 1,401 and 1,332 tokens respectively, against a 3,072-token cap.
+
+The 4-bit 3B base model generated 12 answers on six validation scenarios across difficulties 1–3.
+Mean composite was 0.1289 (95% bootstrap CI 0.0877–0.1737). Ten answers passed the format check and
+no prompts were skipped. All six scenario pairs differed in composite score, including both
+difficulty-1 pairs. Both format failures were on difficulty 3. One answer ended mid-ID after
+repetition and the other included an invalid JSON placeholder. None reached the exact final state.
+The evaluator finished despite the optional C++ extension and `torch_dtype` warnings.
+
+Local evidence is in `dist/3b-preflight/qwen3b_preflight/summary.json` and `completions.jsonl` in
+the same run directory. The next check is the [two-step 3B training pilot](TRAINING_GUIDE.md#3b-training-pilot-on-the-rtx-4060)
+with the preset's four generations per prompt, a reduced validation set and a checkpoint at step 2.
 
 ## User verification and test correction
 
@@ -145,7 +157,7 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 ## Remaining phase states and owners
 
 - Phase 0: Docker build, tokenizer dry run and completed smoke artifacts recorded.
-- Phase 1: 0.5B smoke and checkpoint selection verified. 3B preflight, 3B memory fit and training resume after interruption remain open.
+- Phase 1: 0.5B smoke, checkpoint selection and 3B preflight verified. 3B training memory fit and resume after interruption remain open.
 - Phase 2: all real-model rows and historical adapter's four-cell study remain pending.
 - Phase 3: full 3B training/comparison remains pending; L1-only coverage must be labeled.
 - Phase 4: timed-action semantics, full trajectories and actual model-agent backend remain pending; adding a baseline alone does not fix deferral.
