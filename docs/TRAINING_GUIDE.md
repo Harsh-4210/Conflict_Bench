@@ -1,6 +1,6 @@
 # ConflictBench — Training Guide
 
-[`training/train_grpo.py`](../training/train_grpo.py) reads one YAML file per setup in [`configs/`](../configs/). The 10-step 0.5B smoke preset completed in Docker on an RTX 4060 Laptop GPU on 5 December 2026. The [progress ledger](LUNA_PROGRESS.md#rtx-4060-smoke-run-r0r1) records the observed runtime and validation scores. The 3B training and held-out comparison remain open.
+[`training/train_grpo.py`](../training/train_grpo.py) reads one YAML file per setup in [`configs/`](../configs/). The 10-step 0.5B smoke run and the two-step 3B training pilot completed in Docker on an RTX 4060 Laptop GPU. The [progress ledger](LUNA_PROGRESS.md#rtx-4060-3b-training-pilot-r1) records the runtime and validation scores. Longer 3B training and the held-out comparison remain open.
 
 ---
 
@@ -22,8 +22,8 @@ pip install -r requirements-train.txt
 `train_grpo_prod.py`: 120 train / 20 val scenarios at level 1, two epochs, batch 1 with accumulation 4,
 four generations, a 3072-token prompt budget and 1024-token completion budget. It uses the maintained
 pipeline's train/val splits, shared prompt, token-length filter, reward and checkpoint selection. Reporting
-is local (`report_to: none`, `hub_repo: null`). It has **not been validated on an 8 GB GPU**; its name is
-not a memory-fit guarantee. Use the supported Linux + NVIDIA stack and run the smoke config first.
+is local (`report_to: none`, `hub_repo: null`). The two-step pilot ran on an 8 GB GPU with four
+validation scenarios. The full two-epoch run and 20-scenario validation still need verification.
 
 | | `grpo_smoke.yaml` | `grpo_t4.yaml` | `grpo_a10g.yaml` |
 |---|---|---|---|
@@ -170,12 +170,12 @@ GB of CUDA and training dependencies. Passing the smoke test validates the pipel
 
 ### 3B preflight on the RTX 4060
 
-From the repository root, define the Docker arguments in the same PowerShell window where you will
-run both checks. This reuses the smoke test's model cache.
+Set the repository path explicitly so a fresh PowerShell window mounts the correct folder.
+Replace `C:\path\to\conflictbench` with your checkout path. The Docker arguments reuse the model cache.
 
 ```powershell
-$repoPath = (Get-Location).Path
-$cbDocker = @("run", "--rm", "--gpus", "all", "--shm-size", "2g", "--mount", "type=bind,source=$repoPath,target=/workspace", "--mount", "type=volume,source=conflictbench-hf-cache,target=/cache/huggingface", "conflictbench-training:local")
+$repoPath = 'C:\path\to\conflictbench'
+$cbDocker = @("run", "--rm", "--gpus", "all", "--shm-size", "2g", "--mount", "type=bind,source=$repoPath,target=/workspace", "--mount", "type=volume,source=conflictbench-hf-cache,target=/cache/huggingface", "--workdir", "/workspace", "conflictbench-training:local")
 ```
 
 Check that the 3B preset retains its training and validation prompts.
@@ -211,3 +211,21 @@ Look for `global_step: 2`, `reward_errors_total: 0` and the validation metrics i
 for reward variation and clipped generations. The checkpoint and final adapter are under
 `conflictbench-grpo-output/grpo_4060_pilot/`. This pilot checks training memory and the save path.
 Model improvement requires a trained-versus-base evaluation.
+
+### 20-step 3B training trial
+
+The two-step pilot took about 10 minutes, including two validation passes. Run a fresh 20-step
+trial to measure training behavior over more prompts before committing to a two-epoch run. This
+keeps four generations per prompt and uses two warmup steps. It evaluates on four difficulty-1
+scenarios and saves checkpoints at steps 10 and 20, then runs final validation. Outputs are separate
+from the pilot. Budget roughly 30–45 minutes on the same RTX 4060 based on the pilot's step and
+validation times. Longer completions can extend that estimate.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --max-steps 20 --run-name grpo_4060_trial20 --output-dir conflictbench-grpo-output/grpo_4060_trial20 --set results_dir=dist/3b-trial --set val_size=4 --set warmup_steps=2 --set logging_steps=1 --set eval_steps=10 --set save_steps=10
+```
+
+Review `dist/3b-trial/grpo_4060_trial20/final_metrics.json` and `log_history.json` for completed
+steps, reward variation, clipping, reward errors and checkpoint selection. Compare the selected
+adapter and the same 4-bit base model on identical validation scenarios outside the checkpoint
+selection set before using the fixed test set.

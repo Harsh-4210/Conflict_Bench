@@ -13,9 +13,9 @@
 | Phase | Scope | Implementation status | Verification / next dependency |
 |---|---|---|---|
 | 0 | Inventory and user-run evidence | Source inventory recorded | Await Harsh's Docker/dry-run/smoke output |
-| 1 | Runtime and training plumbing | 0.5B GPU smoke and 3B preflight verified | 3B training pilot and resume after interruption pending |
+| 1 | Runtime and training plumbing | 0.5B GPU smoke and 3B training pilot verified | Resume after interruption pending |
 | 2 | Base/legacy model evaluation | Selection/provenance support implemented | CPU tests passed. Model measurements pending. |
-| 3 | Redesigned training experiment | Existing pipeline available | Await phase 1 and base measurements |
+| 3 | Redesigned training experiment | 3B pilot completed on the RTX 4060 | 20-step trial and paired comparison pending |
 | 4 | Multi-step timing and model agents | Deferral reference strategy passed CPU tests | Timed semantics, transcripts and model agents pending |
 | 5 | Conventional packaging | Pending | Begin after evaluation changes are reviewed and verification is supplied |
 | 6 | Variety and stronger holdouts | Pending | Preserve test_v1; create a new version |
@@ -89,7 +89,7 @@ The blueprint contains historical instructions, incomplete checklists and old na
 | Evaluation | `scripts/evaluate.py`, `scripts/backends.py`: scripted, HF model/adapter and OpenAI-compatible API backends; raw completions, summaries, bootstrap intervals and leaderboard generation. |
 | Training | `training/train_grpo.py`, `training/config.py`: one YAML-driven pipeline, explicit train/val splits, real-tokenizer filtering, shared reward, validation, resume and best-checkpoint selection. |
 | Compatibility commands | Root `train_grpo.py` and `diagnose_tokens.py` are shims. `train_grpo_prod.py` now delegates to the maintained pipeline; its separate broken trainer is gone. |
-| New local preset | `configs/grpo_4060.yaml`: experimental 120 train / 20 val, level 1 only, two epochs, batch 1 × accumulation 4, four generations, 3072 prompt + 1024 completion tokens. **8 GB fit is not established.** |
+| New local preset | `configs/grpo_4060.yaml`: experimental 120 train / 20 val, level 1 only, two epochs, batch 1 × accumulation 4, four generations, 3072 prompt + 1024 completion tokens. The two-step pilot fit on 8 GB with four validation scenarios. |
 | Config-only mode | `--check-config` validates and prints resolved JSON without model imports, downloads or training. Mutually exclusive with `--dry-run`. |
 | Local Docker source | `docker/training/Dockerfile` and its specific `.dockerignore`: Linux/Python/CUDA dependencies; only requirements enter the build context. Mount the checkout at runtime. |
 | Multi-step environment | `multistep/`: messages and status updates arrive over turns; apply/reject/revert/escalate/wait/finish tools, state scoring, OpenEnv server and scripted baselines. |
@@ -143,7 +143,7 @@ Do not silently omit later tasks because the first GPU run takes time. Implement
 - [ ] Preserve the minimum-retention guard, split isolation, shared system/user prompt and exact composite reward. Never restore a character-count filter.
 - [x] Verify the 0.5B model load, scoring, validation at steps 5 and 10, checkpoint saves, selection by `eval_reward`, final validation and saved adapter from Harsh's artifacts.
 - [x] Inspect 3B validation completions for truncation, JSON validity and reward variation. See the [3B preflight results](docs/LUNA_PROGRESS.md#rtx-4060-3b-preflight-r1).
-- [ ] Run the [two-step 3B training pilot](docs/TRAINING_GUIDE.md#3b-training-pilot-on-the-rtx-4060) to check memory fit, training reward variation, validation and checkpoint output with four generations per prompt.
+- [x] Verify memory fit, training reward variation, validation and checkpoint output for the [two-step 3B training pilot](docs/LUNA_PROGRESS.md#rtx-4060-3b-training-pilot-r1) with four generations per prompt.
 - [ ] Validate training resume after interruption.
 - [ ] Ensure the runtime's `pip check` succeeds. Refresh pins from a successful environment snapshot and align the training Space Dockerfile where appropriate. Record an image digest/ID and sufficient dependency information to recreate the run.
 - [ ] If 8 GB is insufficient, make the smallest measured adjustment: batch/group-compatible accumulation, prompt/completion budgets, LoRA size or tiny model for plumbing. Preserve at least two generations for GRPO. Do not claim the 3B experiment ran if only the 0.5B smoke ran.
@@ -219,7 +219,7 @@ Memory fit remains to be checked. The historical four-cell study needs the isola
 **Blueprint:** P5-4 and runtime portions of P5-1/P5-2/P5-3.
 
 - [ ] Freeze the task/scorer/configuration used for the first experiment; do not expand the generator mid-run.
-- [ ] Train the 3B model only after the tiny smoke pipeline is proven. Start with the experimental 4060 preset if it fits. It trains on level 1 only: explicitly limit any generalization claims.
+- [ ] Run the [20-step 3B trial](docs/TRAINING_GUIDE.md#20-step-3b-training-trial) from the same 4-bit base model. Check reward variation and clipping across the run and compare the final adapter against the base model on the same independent validation prompts before scheduling a longer run. The local preset trains on difficulty 1.
 - [ ] Add a documented level-1/2/3 experiment or curriculum when memory and evidence justify it. Avoid treating an L1-only run as fulfillment of the original mixed-difficulty experiment.
 - [ ] Use train for optimization and val for hyperparameters/checkpoint selection. Evaluate the selected checkpoint on test at the end; keep checkpoint search away from the test set.
 - [ ] Compare base, legacy adapter, new adapter and scripted baselines on the same data/scorer. Structured rule-based baselines use hidden fields; label them as privileged rather than ordinary language-model baselines.

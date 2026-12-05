@@ -37,8 +37,25 @@ repetition and the other included an invalid JSON placeholder. None reached the 
 The evaluator finished despite the optional C++ extension and `torch_dtype` warnings.
 
 Local evidence is in `dist/3b-preflight/qwen3b_preflight/summary.json` and `completions.jsonl` in
-the same run directory. The next check is the [two-step 3B training pilot](TRAINING_GUIDE.md#3b-training-pilot-on-the-rtx-4060)
-with the preset's four generations per prompt, a reduced validation set and a checkpoint at step 2.
+the same run directory.
+
+## RTX 4060 3B training pilot (R1)
+
+At `6528538`, Harsh completed both optimizer steps in Docker with four generations per prompt
+and four difficulty-1 validation scenarios. The run scored 40 completions with zero reward
+errors. Both training groups had nonzero reward variance and zero clipped completions. Mean
+training rewards were 0.0549 and 0.1170 on different prompts.
+
+Step 2 validation reward was 0.1094 with 18.75% of completions clipped. The final validation
+pass returned 0.1043 with 6.25% clipped. Training including scheduled validation took 361 seconds.
+Final validation took 204 seconds, and the command took about 10 minutes including startup.
+The final adapter weights matched `checkpoint-2` by SHA-256. Local evidence is in
+`dist/3b-pilot/grpo_4060_pilot/` and `conflictbench-grpo-output/grpo_4060_pilot/`.
+
+The pilot verifies that this 3B training configuration fits on the 8 GB GPU for the observed
+steps. Longer-run stability, interrupted resume and model quality remain open. The next run is
+the [20-step trial](TRAINING_GUIDE.md#20-step-3b-training-trial), followed by a same-scenario base
+and adapter comparison on validation before the final held-out evaluation.
 
 ## User verification and test correction
 
@@ -157,9 +174,9 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 ## Remaining phase states and owners
 
 - Phase 0: Docker build, tokenizer dry run and completed smoke artifacts recorded.
-- Phase 1: 0.5B smoke, checkpoint selection and 3B preflight verified. 3B training memory fit and resume after interruption remain open.
+- Phase 1: 0.5B smoke and 3B training pilot verified. Resume after interruption remains open.
 - Phase 2: all real-model rows and historical adapter's four-cell study remain pending.
-- Phase 3: full 3B training/comparison remains pending; L1-only coverage must be labeled.
+- Phase 3: 20-step 3B trial, longer training and measured model comparisons remain pending. The local training preset uses difficulty 1.
 - Phase 4: timed-action semantics, full trajectories and actual model-agent backend remain pending; adding a baseline alone does not fix deferral.
 - Phase 5: package migration remains pending. Keep an explicit integration boundary around changes to installed imports/resources.
 - Phase 6: expanded topics/phrasings and topic-held-out protocol remain pending; preserve test_v1.
