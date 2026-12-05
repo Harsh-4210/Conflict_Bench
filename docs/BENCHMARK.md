@@ -37,7 +37,7 @@ useful, but the dataset card says so under "Caveats".
 python scripts/export_hf_dataset.py --data data/test_v1.jsonl --out dist/conflictbench-test-v1
 ```
 
-Output (`dist/` is not in `.gitignore` yet; do not `git add` it, because `private/` holds the answers):
+Output (`dist/` is ignored; keep it that way because `private/` holds the answers):
 
 ```
 dist/conflictbench-test-v1/
@@ -104,8 +104,9 @@ Where the scoring code comes from: `leaderboard_space/` holds only the app. `ver
 `git fetch --depth 1 <repo> <CONFLICTBENCH_REF>` and `git checkout FETCH_HEAD` into `conflictbench_repo/` (needs `git`
 in the Space image and outbound access to GitHub; **not verified on a real Space**). Create the tag first, for example
 `git tag benchmark-v1 && git push origin benchmark-v1`, and use it as `CONFLICTBENCH_REF`. If the fetch does not work
-on your Space, copy those five files into `leaderboard_space/conflictbench_repo/` (keep `scripts/__init__.py` and
-`scripts/evaluate.py` in a `scripts/` subfolder) from a checkout of the pinned ref and upload again; the app uses that
+on your Space, copy the listed modules plus `scripts/provenance.py` into `leaderboard_space/conflictbench_repo/`
+(keep `scripts/__init__.py`, `scripts/evaluate.py` and `scripts/provenance.py` in a `scripts/` subfolder)
+from a checkout of the pinned ref and upload again; the app uses that
 folder when it exists. Each leaderboard row stores the `code_ref` it was scored with. If you change the verifier, old
 rows are not comparable until you re-score them.
 

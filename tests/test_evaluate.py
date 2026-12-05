@@ -235,6 +235,13 @@ def test_model_backend_samples_and_scoring(tmp_path, data_and_scenarios):
     assert s["pass_at_k"]["value"] == 0.0 and s["pass_at_k"]["k"] == 2
 
 
+def test_model_backend_description_records_sampling_seed():
+    first = backends.ModelBackend("fake", seed=7, samples=2, model=FakeModel("x"), tokenizer=FakeTokenizer())
+    second = backends.ModelBackend("fake", seed=8, samples=2, model=FakeModel("x"), tokenizer=FakeTokenizer())
+    assert first.describe()["seed"] == 7
+    assert second.describe()["seed"] == 8
+
+
 def test_model_backend_skips_too_long_prompts(tmp_path, data_and_scenarios):
     data, scenarios = data_and_scenarios
     be = backends.ModelBackend("fake", model=FakeModel("x"), tokenizer=FakeTokenizer(prompt_len=50),

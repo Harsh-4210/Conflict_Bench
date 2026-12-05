@@ -11,6 +11,11 @@ def _digest(value: Any) -> str:
                                      allow_nan=False).encode("utf-8")).hexdigest()
 
 
+def selection_sha256(scenario_ids: Iterable[str]) -> str:
+    """Fingerprint an ordered requested or actually scored scenario selection."""
+    return _digest(list(scenario_ids))
+
+
 def evaluation_provenance(
     task: str, task_version: str, scorer_files: Mapping[str, Path],
     protocol: Mapping[str, Any], scenario_ids: Iterable[str], *,
@@ -33,8 +38,8 @@ def evaluation_provenance(
         "scorer_sha256": _digest(sources),
         "protocol": dict(protocol),
         "protocol_sha256": _digest(dict(protocol)),
-        "selection_sha256": _digest(selected),
-        "scored_selection_sha256": _digest(scored),
+        "selection_sha256": selection_sha256(selected),
+        "scored_selection_sha256": selection_sha256(scored),
     }
 
 

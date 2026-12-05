@@ -46,3 +46,14 @@ def test_malformed_override_is_a_cli_error_without_a_traceback(capsys, override)
         main(["--config", "configs/grpo_smoke.yaml", "--check-config", "--set", override])
     assert exc.value.code == 2
     assert "invalid YAML" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", [".", "..", "...", "run."])
+def test_training_run_name_cannot_target_results_root_or_parent(name):
+    with pytest.raises(ConfigError, match="run_name"):
+        config_from_dict({"run_name": name})
+
+
+def test_oversized_numeric_difficulty_key_is_reported_as_config_error():
+    with pytest.raises(ConfigError, match="difficulty_mix"):
+        config_from_dict({"train_difficulty_mix": {"9" * 10000: 1.0}})

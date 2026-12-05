@@ -25,6 +25,18 @@ def load_summaries(results_dir: Path) -> List[dict]:
     for path in sorted(Path(results_dir).glob("*/summary.json")):
         with path.open(encoding="utf-8") as f:
             data = json.load(f)
+        # Legacy summaries omit status; new partial runs must never enter rankings.
+        if data.get("run_status", "complete") != "complete":
+            continue
+        state_path = path.parent / "run_state.json"
+        if state_path.exists():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            # The durable journal marker, not publication order, commits the run.
+            if not isinstance(state, dict) or state.get("status") != "complete":
+                continue
         data.setdefault("run_name", path.parent.name)
         out.append(data)
     return out

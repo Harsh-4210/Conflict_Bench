@@ -175,8 +175,9 @@ def validation_problems(c: TrainConfig) -> List[str]:
         if not cond:
             p.append(msg)
 
-    need(isinstance(c.run_name, str) and re.fullmatch(r"[\w.-]+", c.run_name or "") is not None,
-         "run_name must be a non-empty string of letters, digits, '_', '-', '.'")
+    need(isinstance(c.run_name, str) and not c.run_name.endswith(".")
+         and re.fullmatch(r"[\w.-]+", c.run_name or "") is not None,
+         "run_name must use letters, digits, '_', '-', '.' and must not end with a dot")
     need(isinstance(c.output_dir, str) and bool(c.output_dir), "output_dir must be a non-empty string")
     need(isinstance(c.results_dir, str) and bool(c.results_dir), "results_dir must be a non-empty string")
     need(_is_int(c.seed), "seed must be an integer")
@@ -274,7 +275,14 @@ def _normalise_mix(name: str, mix: Any) -> Any:
         if _is_int(k):
             key = k
         elif isinstance(k, str) and re.fullmatch(r"[0-9]+", k.strip()):
-            key = int(k)
+            # Difficulty identifiers are small; reject pathological decimal strings
+            # before hitting Python's version-dependent integer conversion limit.
+            if len(k.strip()) > 32:
+                raise ConfigError(f"{name}: difficulty key is too long")
+            try:
+                key = int(k)
+            except ValueError as exc:
+                raise ConfigError(f"{name}: invalid numeric difficulty key") from exc
         else:
             raise ConfigError(f"{name}: difficulty keys must be integers >= 1, got {k!r}")
         if key in out:

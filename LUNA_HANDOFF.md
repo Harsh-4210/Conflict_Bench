@@ -24,7 +24,7 @@
 | 9 | Genuine ambiguity/escalation | Pending | Versioned resolver/scoring contract required |
 | 10 | Private benchmark/live publication | Existing tooling; deployment pending | Explicit publication access/authorization and private set |
 | 11 | Documentation/demo/write-up | Phase-wise handoff updated | Measured results and extension evidence pending |
-| 12 | CI/provenance/config robustness | Provenance and config boundary code implemented | User-run tests; resume and further integration pending |
+| 12 | CI/provenance/config robustness | Provenance/config hardening and single-step journaling/resume implemented | User-run tests, richer revisions and further integration pending |
 | 13 | Review, GitHub integration/release | Current batch source pushed: `6f6e651` | Tests/independent final approval pending; no merge/publication |
 
 Detailed action checkboxes, dependencies and acceptance conditions follow below. The crosswalk at the end retains every original blueprint item. See [docs/LUNA_PROGRESS.md](docs/LUNA_PROGRESS.md) for files, commands and commit evidence.
@@ -366,12 +366,13 @@ Required work:
 - [ ] Explain current triggers: a feature-branch push alone does not trigger the existing push-to-main job. Open an authorized PR or deliberately extend triggers if Harsh wants branch CI.
 - [ ] Keep CPU tests, reward-hack limits, semantic generator/resolver checks, docs/formula checks, link validation and fixed-set integrity in CI. Add packaging checks once R5 lands.
 - [ ] Cover new task versions, spoofing, org charts, escalation, timed actions, private-export separation and installed-package entry points with meaningful tests. Keep GPU/model downloads out of routine CPU CI.
-- [x] Implement configuration-boundary hardening: shared strict file/CLI YAML parsing, duplicate keys, invalid timestamps, null/empty/nonmapping roots, nonstring keys, NaN/infinity, overflowing weight sums and ambiguous difficulty keys. Regression tests written; not executed.
+- [x] Implement configuration-boundary hardening: shared strict file/CLI YAML parsing, duplicate keys, invalid timestamps, null/empty/nonmapping roots, nonstring keys, NaN/infinity, overflowing weight sums, ambiguous/overlong difficulty keys and unsafe dot run names. Regression tests written; not executed.
 - [ ] Harsh: execute the configuration boundary tests and supply results. Compatibility remains unverified.
 - [x] Add explicit task/version, scorer-source fingerprints (including the multi-step resolver), protocol settings/hash and separate ordered requested/scored scenario-selection hashes to summaries. New summaries retain the real raw dataset hash.
 - [x] Separate leaderboard rankings by dataset, task/version, scorer, protocol and selected scenarios; read historical prefixed hashes conservatively. Regression tests written; not executed.
 - [ ] Harsh: verify provenance/grouping tests. Hierarchy/model revision capture remains pending for later interfaces.
-- [ ] Harden long evaluation runs against network failures and interruptions: save completed work incrementally, support resumable runs without duplicate records, preserve failure counts, and avoid replacing a complete result with a partial rerun.
+- [x] Implement single-step per-scenario durable journaling, atomic final artifacts, explicit identity-checked `--resume`, truncated-tail recovery, process locking, scripted RNG restoration, handled/abandoned attempt counts, strict frame validation and a durable completion marker for leaderboard visibility. Preserve start-of-run scorer identity, include model seeds and use separate dataset generation temp files. Reject accidental overwrites and implicit migration of legacy runs. Regression tests written; not executed.
+- [ ] Harsh: verify interruption/restart, no-op completed resume, mismatched-identity refusal, random-strategy continuation and competing-writer protection. Model/API stochastic continuation is not bit-identical replay; immutable model/hierarchy revisions and multi-step resumption remain open.
 - [ ] Recheck OpenEnv session isolation and ground-truth hiding, parser robustness, app escaping, scoring monotonicity and baseline thresholds after contract changes.
 - [ ] Prepare Python 3.11/3.12 verification commands consistent with CI. The previous local CPU venv used Python 3.14; do not assume that is the declared supported runtime for all dependencies.
 

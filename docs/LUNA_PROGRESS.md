@@ -1,10 +1,67 @@
 # ConflictBench phase progress
 
-Updated 6 November 2026. This is the live execution ledger for [the detailed phase plan](../LUNA_HANDOFF.md).
+Updated 5 December 2026. This is the live execution ledger for [the detailed phase plan](../LUNA_HANDOFF.md).
 
 **Execution owner:** the agent implements/reviews code; Harsh runs tests, experiments and GPU commands. No test/evaluation/training has been executed for this increment.
 
-## Current implementation batch: evaluation integrity
+## December batch: durable/resumable evaluation (Phase 12)
+
+Starting commit: `129ed5e`. Plan: [resumable evaluation](superpowers/plans/2026-12-05-resumable-evaluation.md).
+
+| Task | Source status | Verification |
+|---|---|---|
+| Durable scenario journal and atomic final artifacts | Implemented | AWAITING_HARSH_RUN |
+| Explicit `--resume`, identity checks and overwrite refusal | Implemented | AWAITING_HARSH_RUN |
+| Truncated-tail recovery and ordered/sample-complete frame validation | Implemented | AWAITING_HARSH_RUN |
+| Process lock and scripted RNG continuation | Implemented | AWAITING_HARSH_RUN |
+| Exclude explicitly incomplete summaries from rankings | Implemented | AWAITING_HARSH_RUN |
+| Regression cases for failure/continuation and preservation | Written before implementation | Not executed |
+| Source review | Findings addressed in source | No test execution or independent post-fix approval claimed |
+| Commit and push | IN_PROGRESS | Record source delivery below |
+
+Files: `scripts/evaluation_journal.py`, `scripts/evaluate.py`, `scripts/backends.py`,
+`scripts/make_leaderboard.py`, `tests/test_evaluation_resume.py`, result/benchmark docs and phase tracking.
+
+Harsh's verification commands (not executed by the agent):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/test_evaluation_resume.py tests/test_evaluate.py tests/test_evaluation_provenance.py tests/test_leaderboard.py tests/test_training_config_boundaries.py
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts/check_links.py
+```
+
+After tests, optional manual continuation exercise under ignored `dist/`:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name durable_reference --out-dir dist/resume-check
+.\.venv\Scripts\python.exe scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name durable_reference --out-dir dist/resume-check --resume
+```
+
+To exercise an interruption, interrupt the first command after some frames have been saved and use the
+second command to continue. If the first command finishes, the second is expected to return the saved
+summary without inference. Preserve the journal/run-state/summary for investigation if anything fails.
+
+Limitations: resumes conservatively require matching runner sources; mutable model names do not prove
+identical weights; model/API stochastic continuation is not bit-identical replay; only handled failures
+contribute to `failed_attempts`, while `abandoned_attempts` separately counts reacquired running attempts.
+Existing saved results and task/reward formulas remain unchanged.
+
+Read-only review found no Critical issues and requested these Important corrections, all now implemented
+with regression cases written (unexecuted):
+
+- Require the durable journal-completion marker before leaderboard publication.
+- Include the model sampling seed in backend identity.
+- Preserve the scorer fingerprint captured at evaluation start.
+- Give concurrent dataset generation separate temporary files.
+- Validate complete journal scoring/difficulty/sample/checkpoint fields before further inference.
+- Track abandoned running attempts separately from handled exceptions.
+- Reject training run names `.` and `..` before artifact writes.
+
+The review's Minor numeric difficulty-key conversion issue was also addressed: reject pathological
+decimal strings before Python's conversion limit and report ConfigError. This preserves config-error
+handling across supported Python versions. No independent post-fix verdict or passing test is claimed.
+
+## Previous batch: evaluation integrity
 
 Starting commit: `1efb0fa`. Implementation commit: [`6f6e651`](https://github.com/Harsh-4210/Conflict_Bench/commit/6f6e651).
 Pushed to `origin/feat/future-scope`. Plan: [evaluation integrity](superpowers/plans/2026-11-06-evaluation-integrity.md).
@@ -52,7 +109,7 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 - Phase 9: genuine ambiguity and meaningful escalation remain pending.
 - Phase 10: fresh private set and live publication remain pending; publication requires authorization.
 - Phase 11: public README/architecture/demo/write-up updates await implementation and measurement evidence.
-- Phase 12: incremental/resumable evaluation, richer model/hierarchy revisions, packaging CI and further integration remain pending.
+- Phase 12: single-step durable/resumable evaluation source is now implemented, awaiting Harsh's checks. Richer model/hierarchy revisions, multi-step resumption, packaging CI and further integration remain pending.
 - Phase 13: implementation commit `6f6e651` is pushed; user verification and independent final approval remain open. Release, PR merge and HF publication are not authorized by a normal feature-branch push.
 
 ## Decisions and limitations
