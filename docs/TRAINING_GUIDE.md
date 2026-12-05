@@ -1,6 +1,6 @@
 # ConflictBench — Training Guide
 
-There is one training pipeline, [`training/train_grpo.py`](../training/train_grpo.py), driven by one YAML file per setup in [`configs/`](../configs/). This guide describes what the code does. **None of these configs has been run on a GPU yet**, so there are no expected rewards or run times to quote; record what you see in `results/<run_name>/`.
+[`training/train_grpo.py`](../training/train_grpo.py) reads one YAML file per setup in [`configs/`](../configs/). The 10-step 0.5B smoke preset completed in Docker on an RTX 4060 Laptop GPU on 5 December 2026. The [progress ledger](LUNA_PROGRESS.md#rtx-4060-smoke-run-r0r1) records the observed runtime and validation scores. The 3B training and held-out comparison remain open.
 
 ---
 
@@ -14,7 +14,7 @@ cd Conflict_Bench
 pip install -r requirements-train.txt
 ```
 
-`requirements-train.txt` pins every package to a released version. It leaves out torch, torchvision and xformers so that Colab and Kaggle keep their preinstalled CUDA build; its header gives the matching versions and the command for a bare machine. The pins were resolved from package metadata and are **not yet confirmed by a GPU run**. After the first successful smoke run, refresh them from `results/grpo_smoke/pip_freeze.txt` as the header explains.
+`requirements-train.txt` pins every listed package to a released version. It leaves out torch, torchvision and xformers so Colab and Kaggle can keep compatible preinstalled CUDA builds. Its header gives the versions used in Docker and the command for a bare machine. The local Docker stack passed the 0.5B smoke run. Its resolved package versions are recorded in the run's `pip_freeze.txt`.
 
 ## 2. The configs
 
@@ -167,3 +167,32 @@ The last command defaults to the 10-step smoke config. It writes checkpoints to
 `conflictbench-grpo-output/grpo_smoke/` and logs and metadata to `results/grpo_smoke/` on the host.
 There are no published ports, W&B reporting or automatic Hub uploads. The first build downloads several
 GB of CUDA and training dependencies. Passing the smoke test validates the pipeline, not model quality.
+
+### 3B preflight on the RTX 4060
+
+From the repository root, define the Docker arguments in the same PowerShell window where you will
+run both checks. This reuses the smoke test's model cache.
+
+```powershell
+$repoPath = (Get-Location).Path
+$cbDocker = @("run", "--rm", "--gpus", "all", "--shm-size", "2g", "--mount", "type=bind,source=$repoPath,target=/workspace", "--mount", "type=volume,source=conflictbench-hf-cache,target=/cache/huggingface", "conflictbench-training:local")
+```
+
+Check that the 3B preset retains its training and validation prompts.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --dry-run
+```
+
+Then sample the 4-bit base model twice per scenario on a separate set of six generated validation
+scenarios. This diagnostic spans difficulties 1–3. The training preset itself uses difficulty 1.
+Outputs go under ignored `dist/` so they stay outside the held-out leaderboard.
+
+```powershell
+docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --generate 6 --split val --seed 20261205 --samples 2 --temperature 0.9 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name qwen3b_preflight --out-dir dist/3b-preflight
+```
+
+Review `dist/3b-preflight/qwen3b_preflight/summary.json` and `completions.jsonl` for complete JSON,
+nonzero scores and differences within each pair of answers. These checks help decide whether to try
+the short training pilot and whether the generation budget needs investigation. Inference here uses
+the evaluation harness. The pilot exercises Unsloth's training and memory use.

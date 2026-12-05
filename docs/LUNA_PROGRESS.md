@@ -4,6 +4,30 @@ Updated 5 December 2026. This is the live execution ledger for [the detailed pha
 
 **Execution owner:** the agent implements and reviews code. Harsh runs tests, experiments and GPU commands.
 
+## RTX 4060 smoke run (R0–R1)
+
+On 5 December 2026, Harsh built `conflictbench-training:local`, confirmed Docker could see the
+RTX 4060 Laptop GPU (8188 MiB reported), and completed the 0.5B smoke preset at `24f7fc4`.
+The Docker build passed its dependency check. The tokenizer kept 20 training and 4 validation
+scenarios with zero drops. The longest prompt used 1,283 of the allowed 1,792 tokens.
+
+The trainer reached step 10, saved checkpoints at steps 5 and 10, selected checkpoint 5 with
+validation reward 0.047, and saved the final adapter. The trainer reported 312 seconds for training
+including scheduled validation. Final validation after checkpoint selection took another 51 seconds.
+The final sampled validation reward was 0.020575, with 37.5% of completions clipped and zero reward
+errors. Eight of ten training steps had zero reward variation. This verifies the training and
+checkpoint path. Model improvement and resume after interruption still need evidence.
+
+Local evidence is in `results/grpo_smoke/` (`final_metrics.json`, `log_history.json`,
+`dataset_stats.json`, `train_config.yaml`, `environment.json`, `git_commit.txt`, `pip_freeze.txt`)
+and `conflictbench-grpo-output/grpo_smoke/final/`. The runtime used PyTorch 2.10.0+cu128,
+TRL 1.13.0, Transformers 4.57.6 and Unsloth 2026.10.6. The build reported manifest-list digest
+`sha256:f2aef73dcf824d298f2e2789a7b698c761c95a43cf97d01b7c56a384c38fd3c4`.
+
+Next, run the 3B tokenizer check and inspect sampled 3B base-model completions on a small validation
+set before the training pilot. The commands and output locations are in the
+[3B preflight](TRAINING_GUIDE.md#3b-preflight-on-the-rtx-4060).
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
@@ -120,8 +144,8 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 
 ## Remaining phase states and owners
 
-- Phase 0: waiting for Harsh's new runtime artifacts; do not repeat his work.
-- Phase 1: awaiting Harsh's Docker build, tokenizer filtering and GPU smoke/resume/checkpoint evidence.
+- Phase 0: Docker build, tokenizer dry run and completed smoke artifacts recorded.
+- Phase 1: 0.5B smoke and checkpoint selection verified. 3B preflight, 3B memory fit and training resume after interruption remain open.
 - Phase 2: all real-model rows and historical adapter's four-cell study remain pending.
 - Phase 3: full 3B training/comparison remains pending; L1-only coverage must be labeled.
 - Phase 4: timed-action semantics, full trajectories and actual model-agent backend remain pending; adding a baseline alone does not fix deferral.

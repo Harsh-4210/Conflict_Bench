@@ -13,7 +13,7 @@
 | Phase | Scope | Implementation status | Verification / next dependency |
 |---|---|---|---|
 | 0 | Inventory and user-run evidence | Source inventory recorded | Await Harsh's Docker/dry-run/smoke output |
-| 1 | Runtime and training plumbing | Consolidation already implemented | Await Harsh's runtime validation |
+| 1 | Runtime and training plumbing | 0.5B GPU smoke completed with checkpoint selection | 3B preflight, 3B memory fit and resume after interruption pending |
 | 2 | Base/legacy model evaluation | Selection/provenance support implemented | CPU tests passed. Model measurements pending. |
 | 3 | Redesigned training experiment | Existing pipeline available | Await phase 1 and base measurements |
 | 4 | Multi-step timing and model agents | Deferral reference strategy passed CPU tests | Timed semantics, transcripts and model agents pending |
@@ -104,8 +104,8 @@ The blueprint contains historical instructions, incomplete checklists and old na
 - The 600-scenario `data/test_v1.jsonl` checksum was verified as `e17169bb9de6bfb760ff23e0551ec170396ce11bd39e8db3ef50090497217b9a`.
 - GitHub branch `feat/future-scope` was verified to point at `beed2f0`. The authenticated account was `Harsh-4210`, with ADMIN access to the PUBLIC repository.
 - Local hardware: RTX 4060 Laptop GPU, 8188 MiB VRAM. Docker Desktop's Linux engine successfully exposed it to an Ubuntu container.
-- **Docker image build and separate Windows tokenizer installation were interrupted at Harsh's request.** Do not assume either completed. No training container or GPU smoke run was completed by this agent.
-- No saved real-model result on the redesigned task, no redesigned-task trained adapter, and no re-scored historical adapter were established during this work. Ask Harsh for any results he generates after this handoff.
+- Harsh later completed the Docker build, tokenizer dry run and 10-step 0.5B GPU smoke test. Both checkpoints and the final adapter were saved. See the [run evidence and 3B next step](docs/LUNA_PROGRESS.md#rtx-4060-smoke-run-r0r1).
+- The 0.5B smoke adapter exists locally. The 3B held-out comparison and historical adapter re-score remain pending.
 
 ## 5. Tracking and execution order
 
@@ -127,10 +127,9 @@ Do not silently omit later tasks because the first GPU run takes time. Implement
 ## Phase 0 — Reconcile current state and Harsh's manual runs (R0)
 
 - [x] Inspect the current source branch and preserve unrelated work. Starting point: `1efb0fa`; only `.claude/` was untracked.
-- [ ] Reconcile new local run directories and logs Harsh supplies; collect missing runtime evidence without executing his commands.
-- [ ] Ask for the build/dry-run/smoke output only if it has not already been supplied. Do not rerun those commands yourself.
+- [x] Reconcile the Docker build, tokenizer dry run and 0.5B smoke log with Harsh's saved artifacts.
 - [ ] Preserve the fixed test file and checksum. Identify result provenance: task version, scorer version, dataset hash, model/adapter, decoding settings, package versions, code commit and hardware.
-- [ ] Record which user-provided files are partial logs versus completed runs. A successful config check is not a tokenizer check; a tokenizer check is not GPU validation.
+- [x] Record the completed smoke run separately from the earlier partial log and tokenizer checks.
 
 **Complete when:** the progress ledger reflects the actual checkout and supplied run status, with no duplicate work or invented measurements.
 
@@ -141,8 +140,9 @@ Do not silently omit later tasks because the first GPU run takes time. Implement
 - [ ] Diagnose actual build/import/runtime errors from Harsh's logs before changing pins. Read the installed libraries' real signatures where relevant. Do not randomly upgrade the stack.
 - [ ] Validate the tokenizer path on smoke, 4060 and the larger difficulty-mix configs. Inspect per-difficulty generated/kept/dropped counts, real prompt-token lengths and whether completion budgets can fit complete answers.
 - [ ] Preserve the minimum-retention guard, split isolation, shared system/user prompt and exact composite reward. Never restore a character-count filter.
-- [ ] Verify from user-supplied smoke artifacts: model load, generated completions, scoring, nontrivial reward signal, validation at steps 5/10, checkpoint saves, best-model reload, final adapter save and final validation. Investigate a flat zero reward or truncated JSON before a full run.
-- [ ] Separately validate resume after interruption and selection by `eval_reward`. Do not assume configuration flags prove the runtime behavior.
+- [x] Verify the 0.5B model load, scoring, validation at steps 5 and 10, checkpoint saves, selection by `eval_reward`, final validation and saved adapter from Harsh's artifacts.
+- [ ] Inspect 3B validation completions for truncation, JSON validity and reward variation before full training.
+- [ ] Validate training resume after interruption.
 - [ ] Ensure the runtime's `pip check` succeeds. Refresh pins from a successful environment snapshot and align the training Space Dockerfile where appropriate. Record an image digest/ID and sufficient dependency information to recreate the run.
 - [ ] If 8 GB is insufficient, make the smallest measured adjustment: batch/group-compatible accumulation, prompt/completion budgets, LoRA size or tiny model for plumbing. Preserve at least two generations for GRPO. Do not claim the 3B experiment ran if only the 0.5B smoke ran.
 - [ ] Keep CPU test dependencies separate from CUDA dependencies. Do not install the training stack into `.venv`.
