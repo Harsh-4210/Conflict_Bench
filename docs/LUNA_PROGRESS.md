@@ -21,8 +21,8 @@ Evidence is in `dist/3b-trial/grpo_4060_trial20/` and `conflictbench-grpo-output
 **Phases 6–9** (variety, spoofed authority, org charts, escalation) are merged from the generator
 branch. The v3 contract keeps test_v1 and all saved results byte-identical, and `tests/test_v1_parity.py` checks this.
 
-**Next:** use the [paired validation result](#paired-v2-validation-comparison-r3) to decide whether
-to expand validation or change the training setup before running longer. Then generate test_v2,
+**Next:** the 48-scenario check showed no gain, so change the training setup before running longer.
+The proposal is a short supervised warm-start on resolver-generated answers (train split only), then GRPO. Then generate test_v2,
 save results for the new strategies, and continue with packaging and the write-up.
 
 ## RTX 4060 smoke run (R0–R1)
@@ -114,6 +114,28 @@ mean paired difference was +0.0071. This small validation run leaves the overall
 and shows no exact solves. The fixed test set remains unused for this comparison.
 
 Local evidence is in `dist/3b-trial-comparison-v2/` under `trial20_base/` and `trial20_adapter/`.
+
+### Larger paired check: 48 scenarios (R3)
+
+The comparison was repeated on 48 new v2 validation scenarios (`gen_val_n48_seed20261208`,
+16 per difficulty, greedy decoding). The base and adapter runs have identical data and selection
+hashes. **The 24-scenario gain did not hold up:**
+
+| Metric | Base | Step-20 adapter |
+| --- | ---: | ---: |
+| Mean composite (95% CI) | 0.1010 (0.0786–0.1233) | 0.0941 (0.0715–0.1178) |
+| Format failures | 31.3% | 37.5% |
+| Mean final-state rubric | 0.2245 | 0.2057 |
+| Exact final states | 0/48 | 0/48 |
+
+The mean paired difference was −0.0069 (95% paired bootstrap −0.0363 to +0.0225, seed 0). The adapter
+won 13 pairs, tied 20 and lost 15. On the 24 pairs where both answers passed the format check, the
+difference was +0.0005. **Conclusion: 20 GRPO steps did not measurably improve the model.** The earlier
++0.035 came from small-sample noise, mostly in format pass/fail changes. Training longer with the
+same setup is not justified yet. The reward is too sparse for the base model: it solves nothing exactly
+and fails the format check about a third of the time.
+
+Evidence: `dist/3b-trial-comparison-v2-48/trial20_base_48/` and `trial20_adapter_48/`.
 
 ## User verification and test correction
 
