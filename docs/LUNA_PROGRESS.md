@@ -21,10 +21,9 @@ Evidence is in `dist/3b-trial/grpo_4060_trial20/` and `conflictbench-grpo-output
 **Phases 6–9** (variety, spoofed authority, org charts, escalation) are merged from the generator
 branch. The v3 contract keeps test_v1 and all saved results byte-identical, and `tests/test_v1_parity.py` checks this.
 
-**Next:** run a paired base vs adapter comparison on the same validation set with more scenarios
-(for example 40, greedy decoding). If that shows no gain, change the training setup before running
-longer (more steps, a curriculum, a higher learning rate). After that: generate test_v2, save
-results for the new strategies, then packaging and the write-up.
+**Next:** use the [paired validation result](#paired-v2-validation-comparison-r3) to decide whether
+to expand validation or change the training setup before running longer. Then generate test_v2,
+save results for the new strategies, and continue with packaging and the write-up.
 
 ## RTX 4060 smoke run (R0–R1)
 
@@ -88,9 +87,33 @@ The selected checkpoint was step 20 with scheduled validation reward 0.1066, com
 12.5% of completions clipped. The final adapter weights match checkpoint 20 by SHA-256, the
 run scored 128 completions with zero reward errors, and the command exited with code 0.
 Local evidence is in `dist/3b-trial/grpo_4060_trial20/` and
-`conflictbench-grpo-output/grpo_4060_trial20/`. The next check is a
-[paired comparison on 24 validation scenarios](TRAINING_GUIDE.md#compare-the-3b-base-model-and-trial-adapter)
-to measure the adapter against the same 4-bit base model on identical prompts.
+`conflictbench-grpo-output/grpo_4060_trial20/`.
+
+## Paired v2 validation comparison (R3)
+
+The 4-bit base model and the step-20 adapter each answered the same 24 generated v2 validation
+scenarios with greedy decoding, eight per difficulty. Both runs completed with zero skipped prompts.
+The dataset, scored selection, scorer and protocol hashes matched. The evaluator was pinned to
+the training commit `ff4bd77`. See the [reproduction commands](TRAINING_GUIDE.md#compare-the-3b-base-model-and-trial-adapter).
+
+| Metric | Base | Step-20 adapter |
+| --- | ---: | ---: |
+| Mean composite | 0.0850 | 0.1200 |
+| Difficulty 1 composite | 0.1178 | 0.1471 |
+| Difficulty 2 composite | 0.0825 | 0.0947 |
+| Difficulty 3 composite | 0.0547 | 0.1181 |
+| Format failures | 10/24 | 5/24 |
+| Mean final-state rubric | 0.1889 | 0.2626 |
+| Exact final states | 0/24 | 0/24 |
+
+The mean paired composite difference was +0.0349 (95% paired bootstrap interval −0.0102 to
++0.0751, 1,000 resamples, seed 0). The adapter won 11 pairs, tied 7 and lost 6. Seven answers
+began passing the format check and two began failing it. Those nine changes accounted for about
+90% of the net score gain. Across the 12 pairs where both answers passed the format check, the
+mean paired difference was +0.0071. This small validation run leaves the overall gain uncertain
+and shows no exact solves. The fixed test set remains unused for this comparison.
+
+Local evidence is in `dist/3b-trial-comparison-v2/` under `trial20_base/` and `trial20_adapter/`.
 
 ## User verification and test correction
 
@@ -211,7 +234,7 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 - Phase 0: Docker build, tokenizer dry run and completed smoke artifacts recorded.
 - Phase 1: 0.5B smoke and 3B training pilot verified. Resume after interruption remains open.
 - Phase 2: all real-model rows and historical adapter's four-cell study remain pending.
-- Phase 3: The 20-step trial and final adapter export are verified. The paired validation comparison and any longer training remain pending. The local training preset uses difficulty 1.
+- Phase 3: The 20-step trial and paired v2 validation comparison are complete. A larger comparison, any longer training and the final held-out evaluation remain pending. The local training preset uses difficulty 1.
 - Phase 4: timed-action semantics, full trajectories and actual model-agent backend remain pending; adding a baseline alone does not fix deferral.
 - Phase 5: package migration remains pending. Keep an explicit integration boundary around changes to installed imports/resources.
 - Phase 6: expanded topics/phrasings and topic-held-out protocol remain pending; preserve test_v1.
