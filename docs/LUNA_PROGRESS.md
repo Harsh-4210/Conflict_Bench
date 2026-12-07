@@ -137,6 +137,36 @@ and fails the format check about a third of the time.
 
 Evidence: `dist/3b-trial-comparison-v2-48/trial20_base_48/` and `trial20_adapter_48/`.
 
+### Supervised warm-start (SFT) result (R3)
+
+SFT ran on 7 December at `b150a6b` (`configs/sft_4060.yaml`): 800 resolver-written answers from
+the train split, 100 steps, loss on assistant tokens only. It finished with exit code 0. Training
+loss went 0.41 → 0.09 and validation loss 0.118 → 0.085 (best checkpoint: step 100). Evidence is in
+`dist/sft/sft_4060/` and the adapter in `conflictbench-grpo-output/sft_4060/final`.
+
+On the same 48 validation scenarios, scored with the same pinned `ff4bd77` evaluator (identical data
+and selection hashes, greedy decoding):
+
+| Metric | Base | GRPO 20 steps | SFT |
+| --- | ---: | ---: | ---: |
+| Mean composite (95% CI) | 0.101 (0.079–0.123) | 0.094 (0.072–0.118) | **0.229 (0.209–0.253)** |
+| Format failures | 31.3% | 37.5% | **0%** |
+| Mean final-state rubric | 0.225 | 0.206 | **0.487** |
+| Exact final states | 0/48 | 0/48 | 0/48 |
+
+Paired SFT minus base was +0.128 (95% paired bootstrap +0.101 to +0.156). SFT won 45 of 48 pairs,
+with gains at every difficulty (+0.126 / +0.107 / +0.152).
+
+**Limit:** SFT learned the answer's format and shape but not conflict detection. It lists about
+the right number of conflicts (4.1 vs 4.0 per scenario) with valid IDs, but only 4 of 192 predicted
+pairs are real conflicts. Its reasoning sentences copy the training style ("dated later…") without
+the underlying check. The conflict-identification and no-contradictions rubrics stay near 0
+(0.021 and 0.016). The gain comes from the final-state rubric.
+
+**Next:** GRPO starting from the SFT adapter. The reward now varies between samples, because format is solved and the
+final-state rubric is partly right, so GRPO has a signal to improve conflict detection.
+The 20-step run uses `beta=0` (with LoRA, TRL's KL reference is the base model, not SFT).
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
