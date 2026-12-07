@@ -4,6 +4,28 @@ Updated 7 December 2026. This is the live execution ledger for [the detailed pha
 
 **Execution owner:** the agent implements and reviews code. Harsh runs tests, experiments and GPU commands.
 
+## 7 December 2026: Claude takes over; 20-step 3B trial; phases 6–9 merged
+
+Claude now owns the project end to end, including running the GPU commands on the RTX 4060.
+
+**20-step 3B trial** (commit `ff4bd77`; command from TRAINING_GUIDE.md "20-step 3B training trial"):
+it finished with exit code 0 and no reward errors. Training took about 35 minutes. Mean training reward
+by step went 0.055, 0.117, 0.089, 0.168, 0.154, 0.101, 0.054, 0.086, 0.086, 0.156, 0.096, 0.183, 0.101,
+0.033, 0.248, 0.140, 0.082, 0.119, 0.095, 0.135. That is noisy with no clear upward trend.
+Validation reward was 0.094 at step 10 and 0.107 at step 20 (the best checkpoint is step 20). A
+separate final validation pass gave 0.146 with 12.5% clipped, because sampling makes it differ.
+Each validation pass used only 4 scenarios, so these numbers cannot show improvement. The 3B
+preflight base model scored 0.129 on different scenarios, so it is not comparable.
+Evidence is in `dist/3b-trial/grpo_4060_trial20/` and `conflictbench-grpo-output/grpo_4060_trial20/` (both ignored).
+
+**Phases 6–9** (variety, spoofed authority, org charts, escalation) are merged from the generator
+branch. The v3 contract keeps test_v1 and all saved results byte-identical, and `tests/test_v1_parity.py` checks this.
+
+**Next:** run a paired base vs adapter comparison on the same validation set with more scenarios
+(for example 40, greedy decoding). If that shows no gain, change the training setup before running
+longer (more steps, a curriculum, a higher learning rate). After that: generate test_v2, save
+results for the new strategies, then packaging and the write-up.
+
 ## RTX 4060 smoke run (R0–R1)
 
 On 5 December 2026, Harsh built `conflictbench-training:local`, confirmed Docker could see the
