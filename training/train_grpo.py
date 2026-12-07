@@ -426,6 +426,109 @@ def _json_safe(obj: Any) -> Any:
     return json.loads(json.dumps(obj, default=str))
 
 
+# --- LoRA model loading (shared with training/sft.py) ------------------------------------------------------------
+#
+# init_adapter (optional warm start, e.g. from the SFT stage). The model is built exactly as for a fresh run:
+# FastLanguageModel.from_pretrained + FastLanguageModel.get_peft_model with this config's r / alpha / targets.
+# Then the adapter's saved LoRA tensors are copied into that LoRA with peft.set_peft_model_state_dict.
+# Why not PeftModel.from_pretrained(base, path, is_trainable=True)? That would wrap the base in a plain PEFT
+# model and skip Unsloth's get_peft_model (its LoRA kernels and "unsloth" gradient checkpointing), so the
+# warm-started run would train through a different code path than a fresh run. Copying the weights into the
+# Unsloth-made LoRA keeps everything identical except the starting values, and the LoRA parameters stay
+# trainable (load_state_dict copies values in place; requires_grad is unchanged).
+
+ADAPTER_CONFIG = "adapter_config.json"
+ADAPTER_WEIGHT_FILES = ("adapter_model.safetensors", "adapter_model.bin")
+
+
+class AdapterError(ValueError):
+    """init_adapter does not exist or does not match this config's LoRA settings."""
+
+
+def check_init_adapter(cfg: Any) -> Optional[Path]:
+    """Validate ``cfg.init_adapter`` WITHOUT model libraries. Returns the adapter weight file, or None if unset.
+
+    Errors (before any model is downloaded): missing directory, missing adapter_config.json or weights, or a
+    LoRA r / lora_alpha / target_modules that differs from ``cfg`` (the tensors would not fit). A different
+    base_model_name_or_path only warns, because Unsloth can record a renamed copy of the same base model.
+    """
+    path = getattr(cfg, "init_adapter", None)
+    if path is None:
+        return None
+    root = Path(path)
+    if not root.is_dir():
+        raise AdapterError(f"init_adapter {path!r} is not a directory (expected e.g. <sft output_dir>/final)")
+    conf_file = root / ADAPTER_CONFIG
+    if not conf_file.is_file():
+        raise AdapterError(f"init_adapter {path!r} has no {ADAPTER_CONFIG}; is it a saved LoRA adapter?")
+    weights = next((root / f for f in ADAPTER_WEIGHT_FILES if (root / f).is_file()), None)
+    if weights is None:
+        raise AdapterError(f"init_adapter {path!r} has none of {list(ADAPTER_WEIGHT_FILES)}")
+    try:
+        conf = json.loads(conf_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise AdapterError(f"cannot read {conf_file}: {exc}") from exc
+    if not isinstance(conf, dict):
+        raise AdapterError(f"{conf_file} must hold a JSON object")
+    problems = []
+    if conf.get("r") != cfg.lora_r:
+        problems.append(f"r={conf.get('r')!r} but this config has lora_r={cfg.lora_r}")
+    if conf.get("lora_alpha") != cfg.lora_alpha:
+        problems.append(f"lora_alpha={conf.get('lora_alpha')!r} but this config has lora_alpha={cfg.lora_alpha}")
+    saved_targets = conf.get("target_modules")
+    saved_targets = [saved_targets] if isinstance(saved_targets, str) else list(saved_targets or [])
+    if set(saved_targets) != set(cfg.lora_target_modules):
+        problems.append(f"target_modules={sorted(saved_targets)} but this config has "
+                        f"lora_target_modules={sorted(cfg.lora_target_modules)}")
+    if problems:
+        raise AdapterError(f"init_adapter {path!r} does not match this config: " + "; ".join(problems))
+    base = conf.get("base_model_name_or_path")
+    if base and base != cfg.model:
+        log.warning("init_adapter was trained on base %r; this run loads %r. Continuing (Unsloth may record a "
+                    "renamed copy of the same model), but check that they are the same model.", base, cfg.model)
+    return weights
+
+
+def load_adapter_weights(model: Any, weights_file: Path) -> int:
+    """Copy a saved LoRA adapter's tensors into ``model``'s LoRA layers. Needs torch + peft. Returns #tensors."""
+    from peft import set_peft_model_state_dict
+
+    if weights_file.suffix == ".safetensors":
+        from safetensors.torch import load_file
+        state = load_file(str(weights_file))
+    else:
+        import torch
+        state = torch.load(str(weights_file), map_location="cpu")
+    result = set_peft_model_state_dict(model, state)
+    unexpected = [k for k in (getattr(result, "unexpected_keys", None) or []) if "lora_" in k]
+    missing = [k for k in (getattr(result, "missing_keys", None) or []) if "lora_" in k]
+    if unexpected or missing:
+        raise AdapterError(f"init_adapter {weights_file.parent} does not fit the model's LoRA layers: "
+                           f"{len(missing)} LoRA tensors missing (e.g. {missing[:2]}), "
+                           f"{len(unexpected)} unexpected (e.g. {unexpected[:2]})")
+    return len(state)
+
+
+def load_lora_model(cfg: Any, *, use_gradient_checkpointing: Any = "unsloth",
+                    emit: Callable[[str], None] = log.info) -> Tuple[Any, Any]:
+    """Unsloth 4-bit base + LoRA from ``cfg`` (shared by GRPO and SFT), optionally warm-started from
+    ``cfg.init_adapter``. Import unsloth before calling (it must patch transformers/trl first)."""
+    from unsloth import FastLanguageModel
+
+    weights = check_init_adapter(cfg)
+    emit(f"loading {cfg.model} (4-bit={cfg.load_in_4bit}, max_seq_length={cfg.max_seq_length})")
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        model_name=cfg.model, max_seq_length=cfg.max_seq_length, load_in_4bit=cfg.load_in_4bit, dtype=None)
+    model = FastLanguageModel.get_peft_model(
+        model, r=cfg.lora_r, target_modules=list(cfg.lora_target_modules), lora_alpha=cfg.lora_alpha,
+        lora_dropout=cfg.lora_dropout, bias="none", use_gradient_checkpointing=use_gradient_checkpointing,
+        random_state=cfg.seed)
+    if weights is not None:
+        n = load_adapter_weights(model, weights)
+        emit(f"warm start: loaded {n} LoRA tensors from {weights.parent} (trainable)")
+    return model, tokenizer
+
+
 def push_to_hub(folder: Path, repo: str, token: str, commit_message: str) -> None:
     from huggingface_hub import HfApi
     api = HfApi(token=token)
@@ -441,13 +544,14 @@ def train(cfg: TrainConfig, *, resume: bool = True, progress_callback: Optional[
         if progress_callback:
             progress_callback(msg)
 
+    check_init_adapter(cfg)                  # fail before writing anything or loading a model
     run_dir = Path(cfg.results_dir) / cfg.run_name
     write_run_artifacts(cfg, run_dir)
     emit(f"run '{cfg.run_name}': artefacts in {run_dir}, checkpoints in {cfg.output_dir}")
 
     # --- heavy imports. unsloth FIRST: it patches transformers/trl/peft on import. -----------------------------
     try:
-        from unsloth import FastLanguageModel
+        from unsloth import FastLanguageModel  # noqa: F401  (imported first for its patches; used in load_lora_model)
     except ImportError as exc:
         raise SystemExit("unsloth is not installed. Install the pinned training stack: "
                          "pip install -r requirements-train.txt") from exc
@@ -460,12 +564,7 @@ def train(cfg: TrainConfig, *, resume: bool = True, progress_callback: Optional[
     if not torch.cuda.is_available():
         emit("WARNING: no CUDA GPU detected; training will not work or will be extremely slow")
 
-    emit(f"loading {cfg.model} (4-bit={cfg.load_in_4bit}, max_seq_length={cfg.max_seq_length})")
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=cfg.model, max_seq_length=cfg.max_seq_length, load_in_4bit=cfg.load_in_4bit, dtype=None)
-    model = FastLanguageModel.get_peft_model(
-        model, r=cfg.lora_r, target_modules=list(cfg.lora_target_modules), lora_alpha=cfg.lora_alpha,
-        lora_dropout=cfg.lora_dropout, bias="none", use_gradient_checkpointing="unsloth", random_state=cfg.seed)
+    model, tokenizer = load_lora_model(cfg, emit=emit)   # init_adapter (if set) is loaded here
     tokenizer.padding_side = "left"          # GRPOTrainer requires left padding for generation
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -518,6 +617,7 @@ def train(cfg: TrainConfig, *, resume: bool = True, progress_callback: Optional[
         "reward_errors_total": scorer.failures,
         "rewards_scored": scorer.scored,
         "adapter_dir": str(final_dir),
+        "init_adapter": cfg.init_adapter,
         "dataset": built.stats_dict(),
     }
     (run_dir / "final_metrics.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -607,6 +707,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(built.stats_dict(), indent=2))
         return 0
 
+    try:
+        check_init_adapter(cfg)
+    except AdapterError as exc:
+        log.error("%s", exc)
+        return 2
     train(cfg, resume=not args.no_resume)
     return 0
 

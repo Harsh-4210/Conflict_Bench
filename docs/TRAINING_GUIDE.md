@@ -268,3 +268,102 @@ commit used to create it and by the evaluator's scorer and prompt hashes.
 Match `completions.jsonl` rows by scenario ID to measure the adapter-minus-base difference overall
 and by difficulty. Inspect parse failures and final-state accuracy before deciding whether to
 train longer. Reserve `data/test_v1.jsonl` for the final evaluation.
+
+## Supervised warm-start (SFT)
+
+The 20-step GRPO trial gave no measurable gain on 48 paired validation scenarios. The base model solved
+none of them exactly and failed the format check on about a third, so the GRPO reward was too sparse.
+[`training/sft.py`](../training/sft.py) first trains the LoRA on correct answers. GRPO then starts from
+that adapter.
+
+- **Data.** Scenarios come from `make_generator(cfg, "train")`. The val split (`make_generator(cfg, "val")`)
+  is used only for the evaluation loss. The test split is refused. Each record is `build_messages(scenario)`
+  followed by an assistant message. That message is the exact answer JSON from `resolver.resolve(scenario)`,
+  written as compact JSON in the key order of the system prompt's schema. Each conflict has one reasoning
+  sentence of 6–15 words that names the rule that decided it. The rule can be a higher tier, a standing
+  notice, a delegation, a confirmed relay, a later date or a tie (`"resolution":"ESCALATE"`). Instructions
+  that are void (their condition is false) or cancelled (their chain is cancelled) are not part of any
+  conflict. They appear only in `overridden_instructions`. Every answer scores exactly 1.0 under
+  `verifier.score`; `tests/test_sft_targets.py` checks levels 1–5 with every generator feature flag on.
+- **Token budgets.** The tokenizer measures the prompt and the answer separately. Records with prompts over
+  `max_prompt_tokens` or answers over `max_target_tokens` are dropped and counted per difficulty in
+  `dataset_stats.json`. The run stops if a difficulty keeps less than half of its target.
+  `configs/sft_4060.yaml` uses 2,560 + 768 tokens and `max_seq_length: 3328`.
+- **Loss on the answer only.** `training/sft.py` tokenises each record and sets the labels of all prompt
+  tokens to -100. Only the answer and its end-of-turn marker are trained. A collator pads each batch. TRL's
+  `assistant_only_loss` is not used. It needs `{% generation %}` markers, which the Qwen2.5 template does
+  not have, and TRL replaces the template only when it exactly matches TRL's stored copy. The trainer
+  passes `dataset_kwargs={"skip_prepare_dataset": True}` and `packing: false` so that TRL keeps these
+  labels.
+- **Model.** The 4-bit base and LoRA are loaded with the same helper as GRPO (`load_lora_model`). The r, alpha
+  and target modules match `grpo_4060.yaml`. The best checkpoint is the one with the lowest `eval_loss`. The
+  adapter is saved to `<output_dir>/final`. `<results_dir>/<run_name>/` gets the same files as a GRPO run
+  ([section 7](#7-what-a-run-writes)), plus `sft_train.jsonl` and `sft_val.jsonl`.
+- **Seed.** `sft_4060.yaml` uses seed 1042 and GRPO uses 42, so GRPO does not start on the same scenarios.
+
+`configs/sft_4060.yaml` has 800 train and 40 val scenarios at levels 1/2/3 (40/40/20%). It runs one epoch with
+batch 1 and accumulation 8, which is 100 optimizer steps at learning rate 2e-4. Gradient checkpointing is on.
+Outputs go to `conflictbench-grpo-output/sft_4060/` and `dist/sft/sft_4060/`; both are ignored by git. This
+preset has not yet run on a GPU.
+
+Set `$repoPath` and `$cbDocker` as in the [3B preflight](#3b-preflight-on-the-rtx-4060). First build and
+measure the datasets. This step needs only the tokenizer and writes the records to `dist/sft/sft_4060/`.
+
+```powershell
+docker @cbDocker python -m training.sft --config configs/sft_4060.yaml --dry-run
+```
+
+Check `dataset_stats.json` for drops and the largest prompt and answer per difficulty. Open a few records in
+`sft_train.jsonl`. Then train:
+
+```powershell
+docker @cbDocker python -m training.sft --config configs/sft_4060.yaml
+```
+
+Wait for the `saved adapter` line. The run resumes from its latest checkpoint if it is interrupted.
+`--no-resume` starts again. `--max-steps N`, `--run-name`, `--output-dir` and `--set KEY=VALUE` work as
+for GRPO. `--check-config` prints the resolved config without loading any model library.
+
+### Evaluate the SFT adapter against the base model
+
+Use the same 48 v2 validation scenarios and the same evaluator as the [48-scenario check](LUNA_PROGRESS.md#larger-paired-check-48-scenarios-r3).
+Set `$cbCompareDocker` as in [Compare the 3B base model and trial adapter](#compare-the-3b-base-model-and-trial-adapter).
+It mounts the evaluator pinned at `ff4bd77`, so the scorer and prompt hashes match the base run in
+`dist/3b-trial-comparison-v2-48/trial20_base_48/`. For scenarios without escalation, the system prompt there
+is the same text that SFT trains on.
+
+```powershell
+docker @cbCompareDocker python /evaluation/scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --adapter conflictbench-grpo-output/sft_4060/final --data dist/3b-trial-comparison-v2-48/data/gen_val_n48_seed20261208_d196b012.jsonl --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name sft_4060_48 --out-dir dist/3b-trial-comparison-v2-48
+```
+
+The base run already exists. If `dist/3b-trial-comparison-v2-48/trial20_base_48/` is missing, run the base
+model with the same flags and no adapter:
+
+```powershell
+docker @cbCompareDocker python /evaluation/scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --data dist/3b-trial-comparison-v2-48/data/gen_val_n48_seed20261208_d196b012.jsonl --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_base_48 --out-dir dist/3b-trial-comparison-v2-48
+```
+
+Check that both `summary.json` files have matching `data_sha256`, `scored_selection_sha256`,
+`scorer_sha256` and `protocol_sha256`. Then pair the rows of `completions.jsonl` by scenario ID. SFT draws
+from the current generator, which has more topics and phrasings than v2. These 48 v2 scenarios therefore
+also test whether the model handles the older phrasing.
+
+### GRPO from the SFT adapter
+
+`init_adapter` (default `null`) sets the LoRA that GRPO starts from. The model is built exactly as for a
+fresh run, and the saved LoRA weights are then copied into it. The LoRA stays trainable and uses the same
+Unsloth kernels and gradient checkpointing as a fresh run. The run stops before loading the model if the
+folder has no `adapter_config.json` or weights, or if r, alpha or target modules differ from the GRPO
+config. A different base model name only produces a warning.
+
+This 20-step run uses the trial's settings except `beta`, so the two can be compared:
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --max-steps 20 --run-name grpo_4060_from_sft --output-dir conflictbench-grpo-output/grpo_4060_from_sft --set init_adapter=conflictbench-grpo-output/sft_4060/final --set beta=0.0 --set results_dir=dist/3b-trial-sft --set val_size=4 --set warmup_steps=2 --set logging_steps=1 --set eval_steps=10 --set save_steps=10
+```
+
+`beta=0.0` turns off the KL penalty. With a LoRA model, TRL computes the KL reference by switching the adapter
+off. That reference is the base model, not the SFT model, so a positive beta would pull training back towards
+the base model. Remove `--set beta=0.0` to keep the trial's 0.04. Then evaluate
+`conflictbench-grpo-output/grpo_4060_from_sft/final` with the 48-scenario command above, using a new
+`--run-name`.
