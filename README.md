@@ -237,7 +237,7 @@ The three `v2`-style rule solvers are generous to the shortcut: they read the hi
 |---|---|
 | Cheat and rule-based baselines on `data/test_v1.jsonl` | Measured; full table in [`results/leaderboard.md`](./results/leaderboard.md) |
 | Qwen2.5-3B-Instruct base model on the new task | Six-scenario validation preflight completed with the 4-bit model. Held-out evaluation pending. |
-| GRPO training on the new task | 0.5B smoke run and two-step 3B pilot completed. Longer training and held-out evaluation pending. |
+| GRPO training on the new task | 0.5B smoke run and 20-step 3B trial completed. Paired validation and held-out evaluation pending. |
 | Hackathon adapter `Harsh-9209/conflictbench-qwen2.5-3b-grpo-lora`, re-scored | Not run yet |
 
 The hackathon adapter was trained on the old task, with the old reward and a prompt that printed the hierarchy. The commands to score the base model, the old adapter and any API model are in [`results/README.md`](./results/README.md). Until those runs exist, there is no trained-model number to report.

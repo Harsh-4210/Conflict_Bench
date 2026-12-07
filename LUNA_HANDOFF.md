@@ -15,7 +15,7 @@
 | 0 | Inventory and user-run evidence | Source inventory recorded | Await Harsh's Docker/dry-run/smoke output |
 | 1 | Runtime and training plumbing | 0.5B GPU smoke and 3B training pilot verified | Resume after interruption pending |
 | 2 | Base/legacy model evaluation | Selection/provenance support implemented | CPU tests passed. Model measurements pending. |
-| 3 | Redesigned training experiment | 3B pilot completed on the RTX 4060 | 20-step trial and paired comparison pending |
+| 3 | Redesigned training experiment | 20-step trial and adapter export verified on the RTX 4060 | Paired validation comparison pending |
 | 4 | Multi-step timing and model agents | Deferral reference strategy passed CPU tests | Timed semantics, transcripts and model agents pending |
 | 5 | Conventional packaging | Pending | Begin after evaluation changes are reviewed and verification is supplied |
 | 6 | Variety and stronger holdouts | Pending | Preserve test_v1; create a new version |
@@ -219,7 +219,8 @@ Memory fit remains to be checked. The historical four-cell study needs the isola
 **Blueprint:** P5-4 and runtime portions of P5-1/P5-2/P5-3.
 
 - [ ] Freeze the task/scorer/configuration used for the first experiment; do not expand the generator mid-run.
-- [ ] Run the [20-step 3B trial](docs/TRAINING_GUIDE.md#20-step-3b-training-trial) from the same 4-bit base model. Check reward variation and clipping across the run and compare the final adapter against the base model on the same independent validation prompts before scheduling a longer run. The local preset trains on difficulty 1.
+- [x] Verify training steps, reward variation, clipping, checkpoint selection and final adapter export for the [20-step 3B trial](docs/LUNA_PROGRESS.md#rtx-4060-20-step-3b-trial-r3). The local preset trains on difficulty 1.
+- [ ] Run the [paired validation comparison](docs/TRAINING_GUIDE.md#compare-the-3b-base-model-and-trial-adapter) before scheduling a longer run.
 - [ ] Add a documented level-1/2/3 experiment or curriculum when memory and evidence justify it. Avoid treating an L1-only run as fulfillment of the original mixed-difficulty experiment.
 - [ ] Use train for optimization and val for hyperparameters/checkpoint selection. Evaluate the selected checkpoint on test at the end; keep checkpoint search away from the test set.
 - [ ] Compare base, legacy adapter, new adapter and scripted baselines on the same data/scorer. Structured rule-based baselines use hidden fields; label them as privileged rather than ordinary language-model baselines.

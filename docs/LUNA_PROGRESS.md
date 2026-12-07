@@ -1,6 +1,6 @@
 # ConflictBench phase progress
 
-Updated 5 December 2026. This is the live execution ledger for [the detailed phase plan](../LUNA_HANDOFF.md).
+Updated 7 December 2026. This is the live execution ledger for [the detailed phase plan](../LUNA_HANDOFF.md).
 
 **Execution owner:** the agent implements and reviews code. Harsh runs tests, experiments and GPU commands.
 
@@ -52,10 +52,23 @@ Final validation took 204 seconds, and the command took about 10 minutes includi
 The final adapter weights matched `checkpoint-2` by SHA-256. Local evidence is in
 `dist/3b-pilot/grpo_4060_pilot/` and `conflictbench-grpo-output/grpo_4060_pilot/`.
 
-The pilot verifies that this 3B training configuration fits on the 8 GB GPU for the observed
-steps. Longer-run stability, interrupted resume and model quality remain open. The next run is
-the [20-step trial](TRAINING_GUIDE.md#20-step-3b-training-trial), followed by a same-scenario base
-and adapter comparison on validation before the final held-out evaluation.
+The pilot verifies that this 3B training configuration fits on the 8 GB GPU for the observed steps.
+Interrupted resume and model quality remain open.
+
+## RTX 4060 20-step 3B trial (R3)
+
+On 7 December 2026 at `ff4bd77`, Harsh completed 20 GRPO steps. All 20 training groups had
+nonzero reward variance. Nine of 80 training completions hit the generation cap and the reward
+scorer recorded zero errors. The trainer took about 31 minutes including scheduled validation.
+
+The selected checkpoint was step 20 with scheduled validation reward 0.1066, compared with
+0.0936 at step 10. Final sampled validation took another 268 seconds and returned 0.1455, with
+12.5% of completions clipped. The final adapter weights match checkpoint 20 by SHA-256, the
+run scored 128 completions with zero reward errors, and the command exited with code 0.
+Local evidence is in `dist/3b-trial/grpo_4060_trial20/` and
+`conflictbench-grpo-output/grpo_4060_trial20/`. The next check is a
+[paired comparison on 24 validation scenarios](TRAINING_GUIDE.md#compare-the-3b-base-model-and-trial-adapter)
+to measure the adapter against the same 4-bit base model on identical prompts.
 
 ## User verification and test correction
 
@@ -176,7 +189,7 @@ Expected evidence to supply: pytest summaries/errors; `dist/manual-evaluation-in
 - Phase 0: Docker build, tokenizer dry run and completed smoke artifacts recorded.
 - Phase 1: 0.5B smoke and 3B training pilot verified. Resume after interruption remains open.
 - Phase 2: all real-model rows and historical adapter's four-cell study remain pending.
-- Phase 3: 20-step 3B trial, longer training and measured model comparisons remain pending. The local training preset uses difficulty 1.
+- Phase 3: The 20-step trial and final adapter export are verified. The paired validation comparison and any longer training remain pending. The local training preset uses difficulty 1.
 - Phase 4: timed-action semantics, full trajectories and actual model-agent backend remain pending; adding a baseline alone does not fix deferral.
 - Phase 5: package migration remains pending. Keep an explicit integration boundary around changes to installed imports/resources.
 - Phase 6: expanded topics/phrasings and topic-held-out protocol remain pending; preserve test_v1.

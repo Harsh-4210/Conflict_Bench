@@ -226,6 +226,27 @@ docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml -
 ```
 
 Review `dist/3b-trial/grpo_4060_trial20/final_metrics.json` and `log_history.json` for completed
-steps, reward variation, clipping, reward errors and checkpoint selection. Compare the selected
-adapter and the same 4-bit base model on identical validation scenarios outside the checkpoint
-selection set before using the fixed test set.
+steps, reward variation, clipping, reward errors and checkpoint selection. The final validation
+pass starts after the progress bar reaches 20/20. Wait for the `saved adapter` line before running
+inference on the same GPU.
+
+### Compare the 3B base model and trial adapter
+
+Use the Docker arguments from the [3B preflight](#3b-preflight-on-the-rtx-4060). Run these commands
+in order. Both generate the same 24 validation scenarios from a seed distinct from the trainer's
+validation seed, with eight per difficulty. Each model gives one greedy answer per prompt. Both
+arms use the same 4-bit base, prompt cap and completion cap. The final adapter contains the weights
+from `checkpoint-20`, which had the highest scheduled validation reward in the trial.
+
+```powershell
+docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_base --out-dir dist/3b-trial-comparison
+```
+
+```powershell
+docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --adapter conflictbench-grpo-output/grpo_4060_trial20/final --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_adapter --out-dir dist/3b-trial-comparison
+```
+
+Check that both `summary.json` files report the same `data_sha256` and `scored_selection_sha256`.
+Match `completions.jsonl` rows by scenario ID to measure the adapter-minus-base difference overall
+and by difficulty. Inspect parse failures and final-state accuracy before deciding whether to
+train longer. Reserve `data/test_v1.jsonl` for the final evaluation.
