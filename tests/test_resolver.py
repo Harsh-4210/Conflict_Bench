@@ -41,7 +41,12 @@ from scenario_io import dumps_scenario, loads_scenario
     GeneratorConfig(show_hierarchy=True),
     GeneratorConfig(scoped_authority=False, delegation=False, time_supersession=False,
                     conditionals=False, chains=False),
-], ids=["legacy", "train", "val", "test", "shown", "rules_off"])
+    GeneratorConfig.phase3_config(),
+    GeneratorConfig.phase7_config(split="test"),
+    GeneratorConfig.phase7_config(show_hierarchy=True, time_supersession=False),
+    GeneratorConfig.phase7_config(org="hospital"),
+], ids=["legacy", "train", "val", "test", "shown", "rules_off", "phase3", "v3_all", "v3_shown_undated",
+        "v3_hospital"])
 def test_every_generated_scenario_matches_resolve(config):
     gen = ScenarioGenerator(seed=2718, config=config)
     levels = (1, 2, 3) if config.legacy else range(1, MAX_DIFFICULTY + 1)
@@ -73,6 +78,11 @@ def test_all_rule_kinds_are_exercised():
     for i in range(300):
         kinds.update(resolution_methods(gen.generate(1 + i % 3)).values())
     assert kinds == {"tier", "rule", "delegation", "time"}
+    gen = ScenarioGenerator(seed=3, config=GeneratorConfig.phase7_config())
+    kinds = set()
+    for i in range(300):
+        kinds.update(resolution_methods(gen.generate(1 + i % 3)).values())
+    assert kinds == {"tier", "rule", "delegation", "time", "relay", "escalate"}
 
 
 def test_followed_and_overridden_partition_the_instructions():

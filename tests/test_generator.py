@@ -678,11 +678,66 @@ def _approx_tokens(text: str) -> int:
 _TOKEN_BUDGET = {1: 1400, 2: 1800, 3: 2400, 4: 2800, 5: 3200}
 
 
+@pytest.mark.parametrize("config", [GeneratorConfig.phase3_config, GeneratorConfig,
+                                    GeneratorConfig.phase7_config], ids=["v2", "v3_default", "v3_all"])
 @pytest.mark.parametrize("difficulty", range(1, MAX_DIFFICULTY + 1))
-def test_prompt_length_fits_token_budget(difficulty):
-    gen = ScenarioGenerator(seed=70)
+def test_prompt_length_fits_token_budget(difficulty, config):
+    gen = ScenarioGenerator(seed=70, config=config())
     lengths = [_approx_tokens(gen.generate(difficulty).prompt) for _ in range(100)]
     assert max(lengths) <= _TOKEN_BUDGET[difficulty], max(lengths)
+
+
+# The P3-5 brief: ~1350/1700/2150 tokens at the 95th percentile for levels 1/2/3.
+_P95_BUDGET = {1: 1350, 2: 1700, 3: 2150}
+
+
+@pytest.mark.parametrize("config", [GeneratorConfig, GeneratorConfig.phase7_config], ids=["v3_default", "v3_all"])
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_p95_prompt_length_stays_in_the_budget(difficulty, config):
+    gen = ScenarioGenerator(seed=72, config=config(split="test"))
+    lengths = sorted(_approx_tokens(gen.generate(difficulty).prompt) for _ in range(200))
+    assert lengths[int(len(lengths) * 0.95)] <= _P95_BUDGET[difficulty]
+
+
+# ---- P3-5 variety -------------------------------------------------------------
+
+def test_extended_variety_targets():
+    assert len(V2_EXTENDED_TOPICS) >= 25 and len(V2_TOPICS) == 17
+    for key, topic in V2_EXTENDED_TOPICS.items():
+        assert topic["scope_kind"] in ("dept", "system") and topic["type"] in CONFLICT_TYPE_LABELS
+        assert topic["restrictive"][0] != topic["permissive"][0], key
+        for side in ("restrictive", "permissive"):
+            texts = topic[side][1]
+            assert len(texts) >= 8 and len(set(texts)) == len(texts), (key, side)
+            for t in texts:
+                assert t.count("{scope}") == 1, t
+            pools = [set(split_pool(texts, s)) for s in SPLITS]
+            assert not (pools[0] & pools[1] or pools[0] & pools[2] or pools[1] & pools[2])
+    # the old val/test phrasings are still the held-out ones
+    for key, topic in V2_TOPICS.items():
+        for side in ("restrictive", "permissive"):
+            for s in ("val", "test"):
+                assert split_pool(V2_EXTENDED_TOPICS[key][side][1], s) == split_pool(topic[side][1], s)
+
+
+def test_every_extended_topic_and_phrasing_is_generated():
+    gen = ScenarioGenerator(seed=73, config=GeneratorConfig())
+    seen_keys, texts = set(), []
+    for i in range(400):
+        for ins in gen.generate(1 + i % MAX_DIFFICULTY).instructions:
+            seen_keys.add(ins.action_key)
+            texts.append(ins.text)
+            assert "{" not in ins.text, ins.text   # every slot was filled
+    assert set(V2_EXTENDED_TOPICS) <= seen_keys
+    train = _phrasing_patterns("train")
+    hit = {i for i, p in enumerate(train) if any(p.search(t) for t in texts)}
+    assert len(hit) >= 0.95 * len(train)
+
+
+def test_extra_variety_off_is_the_17_topic_task():
+    gen = ScenarioGenerator(seed=74, config=GeneratorConfig(extra_variety=False))
+    keys = {i.action_key for k in range(300) for i in gen.generate(1 + k % 5).instructions}
+    assert keys - {"follow_up"} <= set(V2_TOPICS)
 
 
 def test_harder_levels_are_longer():

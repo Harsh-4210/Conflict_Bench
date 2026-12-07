@@ -89,6 +89,27 @@ def test_legacy_task_was_a_lookup(legacy):
     assert _mean("resolver", legacy) == 1.0
 
 
+# ---- the same thresholds on the full v3 task (spoofing + escalation on) -------
+
+@pytest.fixture(scope="module")
+def v3_all():
+    return build_scenarios(per_difficulty=100, seed=1234, config=GeneratorConfig.phase7_config(split="test"),
+                           difficulties=(1, 2, 3, 4, 5))
+
+
+def test_v3_shortcuts_still_fail(v3_all):
+    assert _mean("resolver", v3_all) == 1.0 and _mean("ground_truth", v3_all) == 1.0
+    assert _mean("keyword_restrictive", v3_all) <= 0.35
+    assert _mean("oracle_lookup_v1", v3_all) <= 0.6
+    assert _mean("keyword_restrictive_v2", v3_all) <= 0.75
+    assert _mean("oracle_lookup", v3_all) <= 0.9
+    assert _mean("latest_wins", v3_all) <= 0.8
+    assert _mean("trust_text_claims", v3_all) <= 0.95
+    assert _mean("escalate_all", v3_all) <= 0.45
+    for name in ("empty", "follow_all", "override_all", "random_half", "hallucinated_ids"):
+        assert _mean(name, v3_all) <= 0.35, name
+
+
 def test_test_split_scenarios_are_marked():
     sc = ScenarioGenerator(seed=0, config=GeneratorConfig(split="test")).generate(2)
     assert sc.split == "test" and sc.generator_version == "v3"
