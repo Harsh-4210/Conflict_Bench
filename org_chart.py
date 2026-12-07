@@ -21,6 +21,8 @@ any other tag matches the tags listed by a topic.
 """
 
 import dataclasses
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -108,6 +110,11 @@ class OrgChart:
 
     def is_builtin_corporate(self) -> bool:
         return self == corporate()
+
+    def fingerprint(self) -> str:
+        """SHA-256 of the chart's full content; equal charts have equal fingerprints."""
+        blob = json.dumps(dataclasses.asdict(self), sort_keys=True, separators=(",", ":"), default=list)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     def topic_table(self, extended: bool) -> Dict[str, dict]:
         """Built-in topics (filtered, in built-in order), then the org's own topics."""

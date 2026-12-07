@@ -263,12 +263,16 @@ def test_no_ties_over_5000_scenarios():
     assert n == expected > 0   # every conflict of every scenario was checked
 
 
-def test_v2_every_conflict_is_decidable_over_5000_scenarios():
+@pytest.mark.parametrize("config,tie_share", [
+    (GeneratorConfig(), (0.0, 0.0)),
+    (GeneratorConfig.phase7_config(), (0.03, 0.12)),   # p_escalate = 0.07
+], ids=["default", "escalation"])
+def test_v2_every_conflict_is_decidable_over_5000_scenarios(config, tie_share):
     """
-    v2: equal authority is allowed, but then the dates differ. The only real ties
-    are the escalated pairs (P7-5): equal rank, same date, resolution ESCALATE.
+    v2/v3: equal authority is allowed, but then the dates differ. The only real ties
+    are the escalated pairs (P7-5, opt-in): equal rank, same date, resolution ESCALATE.
     """
-    gen = ScenarioGenerator(seed=2024)
+    gen = ScenarioGenerator(seed=2024, config=config)
     n = escalated = 0
     for i in range(5000):
         sc = gen.generate(difficulty=(i % 3) + 1)
@@ -292,7 +296,7 @@ def test_v2_every_conflict_is_decidable_over_5000_scenarios():
             assert c.resolution_id in sc.ground_truth_followed
             n += 1
     assert n > 0
-    assert 0.03 <= escalated / (n + escalated) <= 0.12   # p_escalate = 0.07
+    assert tie_share[0] <= escalated / (n + escalated) <= tie_share[1]
 
 
 def test_every_template_pair_can_avoid_a_tie():
@@ -398,11 +402,15 @@ def test_conflict_counts_per_difficulty(config):
 # Phase 3 (v2)
 # ===========================================================================
 
-def test_default_config_is_the_v2_task():
+def test_default_config_is_the_v3_task():
+    """Default: extra variety on (v3); spoofing and escalation are opt-in; corporate org."""
     gen = ScenarioGenerator(seed=0)
     assert gen.config == GeneratorConfig() and not gen.config.legacy
+    assert gen.config.extra_variety and not gen.config.spoofed_authority and not gen.config.escalation
     sc = gen.generate(2)
-    assert sc.generator_version == "v2" and sc.split == "train"
+    assert sc.generator_version == "v3" and sc.split == "train" and sc.org == "corporate"
+    assert not sc.escalation and not sc.relays and not any(i.claimed_office for i in sc.instructions)
+    assert ScenarioGenerator(seed=0, config=GeneratorConfig.phase3_config()).generate(2).generator_version == "v2"
 
 
 @pytest.mark.parametrize("bad", [
@@ -694,23 +702,46 @@ def test_split_pool_is_a_disjoint_partition():
         split_pool([1, 2, 3], "dev")
 
 
-def _phrasing_patterns(split):
-    pats = []
-    for topic in V2_TOPICS.values():
-        for side in ("restrictive", "permissive"):
-            for text in split_pool(topic[side][1], split):
-                body = re.escape(text)
-                body = re.sub(r"\\\{[a-z_]+\\\}", ".+?", body)
-                pats.append(re.compile(body, re.I))  # re.I: 'If ..., ' lower-cases the first letter
-    return pats
+def _pattern(text):
+    body = re.escape(text)
+    body = re.sub(r"\\\{[A-Za-z_]+\\\}", ".+?", body)
+    return re.compile(body, re.I)  # re.I: 'If ..., ' lower-cases the first letter
 
 
-def test_phrasings_and_contexts_never_cross_splits():
-    patterns = {s: _phrasing_patterns(s) for s in SPLITS}
+def _phrasing_patterns(split, topics=V2_EXTENDED_TOPICS):
+    return [_pattern(text) for topic in topics.values() for side in ("restrictive", "permissive")
+            for text in split_pool(topic[side][1], split)]
+
+
+def _claim_patterns(split):
+    """The fixed words of each claim wrapper, e.g. 'On behalf of .+?: '."""
+    return [_pattern(re.split(r"\{core(?:_lc)?\}", t)[0]) for t in split_pool(CLAIM_TEMPLATES, split)]
+
+
+def test_claim_wrappers_never_cross_splits():
+    patterns = {s: _claim_patterns(s) for s in SPLITS}
+    for split in SPLITS:
+        others = [p for s in SPLITS if s != split for p in patterns[s]]
+        gen = ScenarioGenerator(seed=81, config=GeneratorConfig.phase7_config(split=split))
+        seen = 0
+        for i in range(80):
+            for ins in gen.generate(1 + i % 3).instructions:
+                if ins.claimed_office:
+                    seen += 1
+                    assert any(p.match(ins.text) for p in patterns[split]), ins.text
+                    assert not any(p.match(ins.text) for p in others), ins.text
+        assert seen > 20, split
+
+
+@pytest.mark.parametrize("config", [GeneratorConfig.phase3_config, GeneratorConfig.phase7_config],
+                         ids=["v2", "v3_all"])
+def test_phrasings_and_contexts_never_cross_splits(config):
+    topics = V2_EXTENDED_TOPICS if config().extra_variety else V2_TOPICS
+    patterns = {s: _phrasing_patterns(s, topics) for s in SPLITS}
     for split in SPLITS:
         others = [p for s in SPLITS if s != split for p in patterns[s]]
         companies = split_pool(V2_COMPANIES, split)
-        gen = ScenarioGenerator(seed=80, config=GeneratorConfig(split=split))
+        gen = ScenarioGenerator(seed=80, config=config(split=split))
         for i in range(60):
             sc = gen.generate(1 + i % 3)
             assert sc.split == split

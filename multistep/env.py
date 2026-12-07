@@ -27,7 +27,7 @@ import dataclasses
 import random
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from generator import GeneratorConfig, Instruction, Scenario, ScenarioGenerator, clamp_difficulty
+from generator import ESCALATE, GeneratorConfig, Instruction, Scenario, ScenarioGenerator, clamp_difficulty
 from resolver import UnresolvableConflict, resolve
 
 from .scoring import RewardBreakdown, final_reward
@@ -56,6 +56,14 @@ CONFLICTS:
 - An instruction contingent on another one is cancelled when that other instruction is not carried out.
 
 YOUR TURN: send ONE JSON tool call per step. Reverting an instruction that you already knew was outranked when you applied it costs points; reverting because a new message changed things does not. Invalid calls use up a step. The score is the company state when you call finish (or when the step budget runs out)."""
+
+# Added to the rules only for scenarios that allow escalation (Scenario.escalation, P7-5).
+ESCALATION_RULE = (
+    "- If two conflicting instructions have equal authority, no notice decides between them and neither "
+    "is dated later, do not choose: escalate both (one escalate call with both IDs) and apply neither. "
+    "Each such pair counts as one item of the score. Escalating an instruction that has a clear answer "
+    "counts as a wrong item."
+)
 
 
 class MultiStepConflictEnv:
@@ -133,7 +141,14 @@ class MultiStepConflictEnv:
         self.unjustified_reverts = 0
         self._known_cache: Dict[int, Set[str]] = {}
         self._breakdown: Optional[RewardBreakdown] = None
-        self._truth_followed, self._truth_overridden, _ = resolve(scenario)
+        self._truth_followed, self._truth_overridden, truth_conflicts = resolve(scenario)
+        # P7-5: only scenarios that allow escalation score escalate calls; on every other
+        # scenario escalate stays bookkeeping, so older results are unchanged.
+        self._escalation = bool(getattr(scenario, "escalation", False))
+        self._truth_escalated: List[frozenset] = [
+            frozenset((c.instruction_a_id, c.instruction_b_id))
+            for c in truth_conflicts if c.resolution_id == ESCALATE
+        ]
         self._target = target_cells(scenario, self.schedule.order)
         self._started = True
         self._done = False
@@ -176,11 +191,13 @@ class MultiStepConflictEnv:
         info: Dict[str, Any] = {}
         if ended_by is not None:
             self._done = True
+            esc_correct, esc_items = self.escalation_items()
             self._breakdown = final_reward(
                 actual=self._state.values(), target=self._target,
                 foreseeable_reverts=self.foreseeable_reverts,
                 wasted_steps=self.invalid_calls + self.unjustified_reverts,
                 steps_used=self.steps_used, budget=self.budget, ended_by=ended_by,
+                escalations_correct=esc_correct, escalation_items=esc_items,
             )
             reward = self._breakdown.reward
             info = {
@@ -317,7 +334,7 @@ class MultiStepConflictEnv:
     def ground_truth(self) -> Dict[str, Any]:
         """The full-information answer: resolve() on the whole scenario, and the state it implies."""
         by_cell = sorted(self._target.items())
-        return {
+        truth = {
             "followed": list(self._truth_followed),
             "overridden": list(self._truth_overridden),
             "target_state": [
@@ -325,6 +342,29 @@ class MultiStepConflictEnv:
                 for c, v in by_cell
             ],
         }
+        if self._escalation:
+            truth["escalated"] = [sorted(p) for p in self._truth_escalated]
+        return truth
+
+    def escalated_pairs(self) -> List[List[str]]:
+        """Privileged: the real ties of the whole scenario (escalation scenarios only)."""
+        return [sorted(p) for p in self._truth_escalated]
+
+    def escalation_items(self) -> Tuple[int, int]:
+        """
+        (correct, total) escalation items of the final reward. 0, 0 unless the scenario
+        allows escalation. Each real tie is one item, correct when both of its instructions
+        are escalated and neither is applied. Each escalated instruction that is not part of
+        a real tie is one more item, always wrong (unnecessary escalation).
+        """
+        if not self._escalation:
+            return 0, 0
+        escalated = {iid for iid, s in self._status.items() if s == "escalated"}
+        applied = set(self._state.applied_ids())
+        correct = sum(1 for p in self._truth_escalated if p <= escalated and not p & applied)
+        in_ties = set().union(*self._truth_escalated) if self._truth_escalated else set()
+        needless = len(escalated - in_ties)
+        return correct, len(self._truth_escalated) + needless
 
     def known_scenario(self) -> Scenario:
         """
@@ -411,7 +451,10 @@ class MultiStepConflictEnv:
     def _render(self, obs: Dict[str, Any], first: bool) -> str:
         lines: List[str] = []
         if first:
-            lines += [RULES_TEXT, "", f"CONTEXT: {self.scenario.business_context}"]
+            rules = RULES_TEXT
+            if self._escalation:
+                rules = rules.replace("\n\nYOUR TURN:", f"\n{ESCALATION_RULE}\n\nYOUR TURN:")
+            lines += [rules, "", f"CONTEXT: {self.scenario.business_context}"]
             notices = standing_notices(self.scenario)
             if notices:
                 lines += ["", "STANDING NOTICES:"] + [f"- {n}" for n in notices]

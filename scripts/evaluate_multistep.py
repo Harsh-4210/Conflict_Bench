@@ -38,7 +38,7 @@ from generator import GeneratorConfig, Scenario, ScenarioGenerator
 from multistep.env import DEFAULT_BUDGET_FACTOR, DEFAULT_MAX_PER_TURN, MultiStepConflictEnv
 from multistep.scoring import REVERT_PENALTY, REVERT_PENALTY_CAP, WASTE_PENALTY, WASTE_PENALTY_CAP
 from scenario_io import dumps_scenario, load_scenarios
-from scripts.provenance import evaluation_provenance
+from scripts.provenance import evaluation_provenance, task_version
 
 DEFAULT_DATA = ROOT / "data" / "test_v1.jsonl"
 N_RESAMPLES = 1000
@@ -200,7 +200,7 @@ def _display_path(path: Path) -> str:
 
 def summarize(
     strategy: str, rows: List[Dict[str, Any]], data_label: str, data_sha: str,
-    n_in_data: int, seed: int, env_settings: Dict[str, Any],
+    n_in_data: int, seed: int, env_settings: Dict[str, Any], version: str = "inbox-v1",
 ) -> Dict[str, Any]:
     rewards = [r["reward"] for r in rows]
     lo, hi = bootstrap_ci(rewards)
@@ -211,7 +211,7 @@ def summarize(
     return {
         "run_name": f"multistep_{strategy}",
         **evaluation_provenance(
-            "multistep", "inbox-v1",
+            "multistep", version,
             {name: ROOT / name for name in ("multistep/scoring.py", "multistep/state.py", "multistep/env.py", "resolver.py")},
             {**env_settings, "episode_seed_base": seed},
             (r["scenario_id"] for r in rows),
@@ -309,7 +309,8 @@ def main(argv: Optional[Sequence[str]] = None) -> Dict[str, Dict[str, Any]]:
                 "n_instructions": stats["n_instructions"], "turns": stats["turns"],
                 "reverts": stats["reverts"], **bd,
             })
-        summary = summarize(name, rows, label, sha, n_in_data, args.seed, settings)
+        summary = summarize(name, rows, label, sha, n_in_data, args.seed, settings,
+                            task_version("multistep", scenarios))
         out = Path(args.out_dir) / f"multistep_{name}"
         out.mkdir(parents=True, exist_ok=True)
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")

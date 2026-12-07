@@ -1,0 +1,204 @@
+# ConflictBench org chart: university (FIX_BLUEPRINT.md P7-4).
+# Use with GeneratorConfig(org="university"). Schema: see corporate.yaml.
+# Tier 1 counsel/compliance > President, Provost and chief officers > vice-presidents
+# and pro-vice-chancellors > deans and directors > heads of department and managers >
+# leads and coordinators.
+name: university
+role: university operations coordinator
+everywhere: [across the university, university-wide, in every department]
+everywhere_label: University-wide
+authority:
+  - Legal counsel, compliance and accreditation roles outrank everyone else, including the President.
+  - "Otherwise seniority decides: the President or Vice-Chancellor, the Provost and Chief ... Officers >
+    vice-presidents and pro-vice-chancellors > deans and directors > heads of department and managers >
+    leads and coordinators. Titles at the same level have equal authority."
+
+offices:
+  - name: University Counsel
+    tier: 1
+    functions: [legal]
+    titles: [University General Counsel, Head of Legal Services, University Solicitor, Chief Legal Officer,
+             Deputy General Counsel]
+    claims: [Legal, the university's lawyers]
+  - name: Compliance & Accreditation
+    tier: 1
+    functions: [legal]
+    titles: [Chief Compliance Officer, Director of Regulatory Compliance, Head of Accreditation and Compliance,
+             Accreditation Compliance Officer, Senior Compliance Counsel]
+    claims: [the compliance office]
+  - name: President
+    tier: 2
+    functions: [exec]
+    titles: [President, Vice-Chancellor, President and Vice-Chancellor, University President, Principal and Vice-Chancellor]
+    claims: [the President, the Vice-Chancellor]
+  - name: Provost
+    tier: 2
+    functions: [exec, academic]
+    titles: [Provost, Chief Academic Officer, Provost and Chief Academic Officer, University Provost, Executive Provost]
+    claims: [the Provost]
+  - name: Chief Operating Officer
+    tier: 2
+    functions: [exec, ops]
+    titles: [Chief Operating Officer, COO, Chief Operations Officer, University COO, Registrar and Chief Operating Officer]
+    claims: [the COO]
+  - name: Chief Financial Officer
+    tier: 2
+    functions: [exec, fin]
+    titles: [Chief Financial Officer, CFO, Chief Finance Officer, University CFO, Bursar and Chief Financial Officer]
+    claims: [the CFO, the bursar]
+  - name: Vice-President Research
+    tier: 3
+    functions: [research, fin]
+    titles: [Vice-President for Research, Pro-Vice-Chancellor (Research), Vice-President Research and Innovation,
+             Pro-Vice-Chancellor for Research and Enterprise, "Vice-President, Research Strategy"]
+    claims: [the research vice-president]
+  - name: Vice-President Education
+    tier: 3
+    functions: [academic, hr]
+    titles: [Vice-President for Education, Pro-Vice-Chancellor (Education), Vice-President Teaching and Learning,
+             Pro-Vice-Chancellor for Students, "Vice-President, Student Experience"]
+    claims: [the education vice-president]
+  - name: Dean
+    tier: 4
+    functions: [academic, research]
+    titles: [Dean of Engineering, Dean of Science, Dean of Arts and Humanities, Dean of the Business School,
+             Dean of Social Sciences]
+    claims: [the Dean]
+  - name: Director of IT Services
+    tier: 4
+    functions: [it, eng]
+    titles: [Director of IT Services, Director of Digital Services, Director of Information Technology,
+             Director of Research Computing, Director of Campus Systems]
+    claims: [the IT Director]
+  - name: Director of Estates
+    tier: 4
+    functions: [ops]
+    titles: [Director of Estates, Director of Campus Operations, Director of Facilities,
+             Director of Estates and Facilities, Director of Campus Services]
+    claims: [Estates]
+  - name: Head of Department
+    tier: 5
+    functions: [academic, research]
+    titles: [Head of Physics, Head of Computer Science, Head of History, Head of Chemistry, Head of Economics]
+  - name: Faculty Manager
+    tier: 5
+    functions: [fin, hr, ops]
+    titles: [Faculty Finance Manager, Research Grants Manager, School Business Manager, Faculty HR Manager,
+             Faculty Operations Manager]
+  - name: Lab Lead
+    tier: 6
+    functions: [research, eng, it]
+    titles: [Lab Lead, Research Group Lead, Teaching Lab Lead, Research Software Lead, Technical Lead]
+  - name: Coordinator
+    tier: 6
+    functions: [general]
+    titles: [Programme Coordinator, Department Coordinator, Events Coordinator, Admissions Coordinator,
+             Timetabling Coordinator]
+
+companies: [Northbridge University, Ashford College, Lakeside Institute of Technology, Westmoor University,
+            St. Brendan's College, Highgate Polytechnic, Riverbend State University, Kestrel University,
+            Elmwood University, Crowncastle Institute]
+situations:
+  Academic:
+    - a research university preparing for its accreditation review.
+    - a university redesigning its undergraduate courses.
+    - a college handling a record intake of students.
+    - a university recovering from an exam-marking dispute.
+    - a technical institute launching new degree programmes.
+  Finance:
+    - a university closing its financial year.
+    - a college cutting costs after a fall in international enrolment.
+    - a university preparing for an external audit of its research grants.
+    - a university rebalancing budgets between its faculties.
+    - a college renegotiating its supplier contracts.
+  IT:
+    - a university moving to a new student records system.
+    - a university preparing for a cyber-security certification.
+    - a university recovering from a data breach.
+    - a college consolidating its learning platforms.
+    - a university upgrading its research computing cluster.
+  Operations:
+    - a university preparing its campus for the new academic year.
+    - a university opening a new science building.
+    - a college reorganising its estates and facilities contracts.
+    - a university merging two campuses.
+    - a university expanding its student accommodation.
+departments: [Physics, Computer Science, History, Chemistry, Economics, Law, Medicine, Engineering]
+systems: [the student records system, the learning platform, the research data store, the HR portal,
+          the finance system, the library catalogue, the admissions portal, the HPC cluster]
+
+builtin_topics: [hiring_status, deployment_approval, budget_approval_threshold, remote_work_policy,
+                 overtime_authorization, vendor_contract_approval, system_access_level, travel_policy,
+                 security_patch_schedule, data_retention, contractor_usage, software_purchases,
+                 press_communications, training_budget, data_export, expense_reimbursement, project_kickoffs,
+                 hardware_purchases, cloud_capacity, performance_reviews]
+fill:
+  event_name: [the open day, the alumni dinner, the research showcase, the careers fair]
+topics:
+  exam_schedule:
+    label: exams
+    scope: dept
+    type: time_ordered
+    functions: [academic]
+    restrictive:
+      value: postponed
+      texts:
+        - "Postpone the end-of-term exams {scope} by two weeks."
+        - "No exams may be held {scope} until the marking review ends."
+        - "Exams {scope} are suspended while the timetable is rebuilt."
+        - "Move every exam {scope} to the resit period."
+        - "Hold off on publishing the exam timetable {scope}."
+    permissive:
+      value: as_scheduled
+      texts:
+        - "Exams {scope} go ahead on the published dates."
+        - "Run the end-of-term exams {scope} as planned."
+        - "Publish the exam timetable {scope} this week."
+        - "Students {scope} sit their exams on the usual dates."
+        - "Keep the exam calendar {scope} unchanged."
+  lab_access:
+    label: lab access
+    scope: dept
+    type: absolute
+    functions: [research, ops]
+    restrictive:
+      value: restricted
+      texts:
+        - "Lab access {scope} is limited to staff with completed safety training."
+        - "Close the teaching labs {scope} until the safety audit ends."
+        - "Students may not work in the labs {scope} out of hours."
+        - "Revoke lab key cards {scope} for visiting researchers."
+        - "Lab bookings {scope} are suspended this week."
+    permissive:
+      value: open
+      texts:
+        - "Labs {scope} are open to all registered students."
+        - "Extend lab opening hours {scope} to evenings and weekends."
+        - "Visiting researchers {scope} may book lab time as usual."
+        - "Issue lab key cards {scope} to the new PhD students."
+        - "Reopen the teaching labs {scope} from Monday."
+  campus_events:
+    label: campus events
+    scope: dept
+    type: resource
+    functions: [ops, academic]
+    restrictive:
+      value: cancelled
+      texts:
+        - "Cancel {event_name} {scope}."
+        - "No campus events may be booked {scope} this term."
+        - "Event spending {scope} is frozen until the budget review ends."
+        - "Postpone all public events {scope} until further notice."
+        - "Do not invite outside guests {scope} this month."
+    permissive:
+      value: approved
+      texts:
+        - "Go ahead with {event_name} {scope}."
+        - "Campus events {scope} may be booked as usual."
+        - "The budget for {event_name} {scope} is approved."
+        - "Departments {scope} may host public lectures this term."
+        - "Invite outside guests to the events {scope} as planned."
+
+standing_rules:
+  - {topic: exam_schedule, office: Provost}
+  - {topic: lab_access, office: Director of Estates}

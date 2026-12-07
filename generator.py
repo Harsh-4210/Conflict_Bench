@@ -83,6 +83,8 @@ class Scenario:
     escalation: bool = False      # the prompt offers ESCALATE; a tie is then escalated instead of an error
     office_tiers: Dict[str, int] = field(default_factory=dict)   # {} = the built-in SOURCE_PRIORITY
     org: str = ""                 # org chart name ("" = legacy)
+    features: List[str] = field(default_factory=list)  # v3 switches that were on, sorted ([] before v3)
+    org_fingerprint: str = ""     # v3: SHA-256 of the org chart's content (offices, titles, topics, rules)
 
 
 # ---------------------------------------------------------------------------
@@ -502,16 +504,18 @@ class GeneratorConfig:
     p_time: float = 0.25                 # share between equal authority, decided by date
     p_conditional: float = 0.2           # P(one side of a real conflict is conditional (and true))
     chain_prob: float = 0.3              # P(a conflict gets a contingent follow-up instruction)
-    # Phase 7. Every flag below defaults to on; turning them all off (and org="corporate")
-    # gives exactly the Phase 3 default task.
-    extra_variety: bool = True           # P3-5: 26 topics x 8 phrasings instead of 17 x 5
-    spoofed_authority: bool = True       # P7-2: texts that claim someone else's authority + confirmed relays
+    # Task contract v3 (LUNA_HANDOFF.md R6-R9). With extra_variety=False, spoofed_authority=False,
+    # escalation=False and org="corporate" the output is exactly the Phase 3 ("v2") task;
+    # anything else is stamped generator_version="v3". Spoofing and escalation are opt-in
+    # extensions (R7, R9: the standard task has no undecidable ties); phase7_config() turns all on.
+    extra_variety: bool = True           # P3-5 / R6: 26 topics x 8 phrasings instead of 17 x 5
+    spoofed_authority: bool = False      # P7-2 / R7: texts that claim someone else's authority + confirmed relays
     p_spoof: float = 0.15                # share of conflicts lost by a sender whose text claims higher authority
     p_relay: float = 0.07                # share won by a junior sender passing on a confirmed senior instruction
-    p_decoy_claim: float = 0.25          # P(a tier-decided winner's text also claims someone higher; changes nothing)
-    escalation: bool = True              # P7-5: real ties exist; the answer is ESCALATE
+    p_decoy_claim: float = 0.25          # P(a winner's / filler's text also claims someone higher; changes nothing)
+    escalation: bool = False             # P7-5 / R9: real ties exist; the answer is ESCALATE
     p_escalate: float = 0.07             # share of conflicts that are real ties
-    org: str = "corporate"               # P7-4: org chart name (configs/orgs/<name>.yaml) or YAML path
+    org: str = "corporate"               # P7-4 / R8: org chart name (configs/orgs/<name>.yaml) or YAML path
 
     def __post_init__(self):
         if self.split not in SPLITS:
@@ -536,8 +540,23 @@ class GeneratorConfig:
 
     @classmethod
     def phase3_config(cls, **kw) -> "GeneratorConfig":
-        """The Phase 3 default task: every Phase 7 feature off."""
-        return cls(extra_variety=False, spoofed_authority=False, escalation=False, **kw)
+        """The Phase 3 ("v2") task: every v3 feature off."""
+        return cls(**{"extra_variety": False, "spoofed_authority": False, "escalation": False, **kw})
+
+    @classmethod
+    def phase7_config(cls, **kw) -> "GeneratorConfig":
+        """The full v3 task: extra variety, spoofed authority and escalation all on."""
+        return cls(**{"extra_variety": True, "spoofed_authority": True, "escalation": True, **kw})
+
+    def v3_features(self) -> List[str]:
+        """The v3 switches that are on, sorted (stored on each scenario as Scenario.features)."""
+        on = (("escalation", self.escalation), ("extra_variety", self.extra_variety),
+              ("spoofed_authority", self.spoofed_authority))
+        return [name for name, flag in on if flag]
+
+    def uses_v3_features(self) -> bool:
+        """True if any v3 switch is on (the org chart is checked by the generator)."""
+        return bool(self.v3_features())
 
     @classmethod
     def legacy_config(cls) -> "GeneratorConfig":
@@ -1975,10 +1994,15 @@ class ScenarioGenerator:
         self.config = config if config is not None else GeneratorConfig()
         self.org = None
         self.topics: Dict[str, dict] = {}
+        # generator_version stamped on scenarios: "" legacy, "v2" the Phase 3 task,
+        # "v3" when any v3 feature is on or the org chart is not the built-in corporate one.
+        self.contract_version = ""
         if not self.config.legacy:
             from org_chart import load_org  # org_chart imports this module; import lazily
             self.org = load_org(self.config.org)
             self.topics = self.org.topic_table(self.config.extra_variety)
+            v3 = self.config.uses_v3_features() or not self.org.is_builtin_corporate()
+            self.contract_version = "v3" if v3 else "v2"
 
     def _fill(self, text: str, rng: Optional[random.Random] = None) -> str:
         """Fill template slots with randomly chosen values."""
@@ -2306,11 +2330,13 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
             authority_rules=list(b.rules),
             delegations=list(b.delegations),
             split=cfg.split,
-            generator_version="v2",
+            generator_version=self.contract_version,
             relays=list(b.relays),
             escalation=cfg.escalation,
             office_tiers={} if org.tiers == SOURCE_PRIORITY else dict(org.tiers),
             org=org.name,
+            features=cfg.v3_features(),
+            org_fingerprint=org.fingerprint() if self.contract_version == "v3" else "",
         )
         followed, overridden, conflicts = resolve(sc)
         self._check_against_plan(b, followed, overridden, conflicts)

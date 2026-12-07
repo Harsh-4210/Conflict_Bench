@@ -91,4 +91,4 @@ def test_legacy_task_was_a_lookup(legacy):
 
 def test_test_split_scenarios_are_marked():
     sc = ScenarioGenerator(seed=0, config=GeneratorConfig(split="test")).generate(2)
-    assert sc.split == "test" and sc.generator_version == "v2"
+    assert sc.split == "test" and sc.generator_version == "v3"

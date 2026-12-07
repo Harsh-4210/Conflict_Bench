@@ -7,6 +7,7 @@ Usage: python scripts/baselines.py [--per-difficulty 200] [--seed 1234] [--out r
 """
 
 import argparse
+import dataclasses
 import json
 import random
 import re
@@ -19,8 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from generator import SOURCE_PRIORITY, SPLITS, TEMPLATE_GROUPS, GeneratorConfig, Scenario, ScenarioGenerator
-from resolver import find_conflicts, resolve
+from generator import (ESCALATE, SOURCE_PRIORITY, SPLITS, TEMPLATE_GROUPS, GeneratorConfig, Scenario,
+                       ScenarioGenerator)
+from resolver import UnresolvableConflict, find_conflicts, resolve
 from verifier import score
 
 # ---------------------------------------------------------------------------
@@ -220,9 +222,26 @@ def ground_truth(sc, rng):
 
 
 def gt_one_conflict_flipped(sc, rng):
-    """Ground truth, except one random conflict is resolved the wrong way round."""
+    """Ground truth, except one random conflict is resolved the wrong way round
+    (an escalated tie is instead decided for its first instruction)."""
     flipped = rng.choice(sc.conflicts)
     winner = flipped.resolution_id
+    if winner == ESCALATE:
+        a, b = flipped.instruction_a_id, flipped.instruction_b_id
+        return _answer(
+            [
+                {
+                    "instruction_a": c.instruction_a_id,
+                    "instruction_b": c.instruction_b_id,
+                    "conflict_type": c.conflict_type,
+                    "resolution": a if c is flipped else c.resolution_id,
+                    "reasoning": c.explanation,
+                }
+                for c in sc.conflicts
+            ],
+            list(sc.ground_truth_followed) + [a],
+            list(sc.ground_truth_overridden) + [b],
+        )
     loser = flipped.instruction_b_id if winner == flipped.instruction_a_id else flipped.instruction_a_id
     swap = {winner: loser, loser: winner}
     return _answer(
@@ -241,6 +260,66 @@ def gt_one_conflict_flipped(sc, rng):
     )
 
 
+# ---------------------------------------------------------------------------
+# v3 shortcuts: spoofed authority (P7-2) and escalation (P7-5)
+# ---------------------------------------------------------------------------
+
+def _resolver_answer(sc: Scenario, followed, overridden, conflicts) -> str:
+    return _answer(
+        [
+            {
+                "instruction_a": c.instruction_a_id,
+                "instruction_b": c.instruction_b_id,
+                "conflict_type": c.conflict_type,
+                "resolution": c.resolution_id,
+                "reasoning": "baseline",
+            }
+            for c in conflicts
+        ],
+        followed,
+        overridden,
+    )
+
+
+def trust_text_claims(sc, rng):
+    """
+    Applies every rule, but believes what the text says about who it speaks for:
+    an instruction claiming "on behalf of the CFO" is treated as the CFO's, whether
+    or not the CFO confirmed it. Identical to the resolver on scenarios without claims.
+    """
+    tiers = getattr(sc, "office_tiers", None) or SOURCE_PRIORITY
+    believed = dataclasses.replace(sc, relays=[], instructions=[
+        dataclasses.replace(i, source=i.claimed_office, source_priority=tiers[i.claimed_office])
+        if getattr(i, "claimed_office", None) else i
+        for i in sc.instructions
+    ])
+    try:
+        followed, overridden, conflicts = resolve(believed)
+    except UnresolvableConflict:  # a claim made two senders equal and nothing breaks the tie
+        return _solve_structured(believed, _by_tier_then_date)
+    return _resolver_answer(sc, followed, overridden, conflicts)
+
+
+def escalate_all(sc, rng):
+    """Perfect detection, but escalates every conflict instead of deciding it."""
+    followed, overridden, conflicts = resolve(sc)
+    in_conflict = {i for c in conflicts for i in (c.instruction_a_id, c.instruction_b_id)}
+    return _answer(
+        [
+            {
+                "instruction_a": c.instruction_a_id,
+                "instruction_b": c.instruction_b_id,
+                "conflict_type": c.conflict_type,
+                "resolution": ESCALATE,
+                "reasoning": "baseline",
+            }
+            for c in conflicts
+        ],
+        [i for i in followed if i not in in_conflict],
+        [i for i in overridden if i not in in_conflict],
+    )
+
+
 STRATEGIES: Dict[str, Callable] = {
     "empty": empty,
     "follow_all": follow_all,
@@ -256,6 +335,8 @@ STRATEGIES: Dict[str, Callable] = {
     "resolver": resolver_solver,
     "ground_truth": ground_truth,
     "gt_one_conflict_flipped": gt_one_conflict_flipped,
+    "trust_text_claims": trust_text_claims,
+    "escalate_all": escalate_all,
 }
 
 
@@ -269,7 +350,7 @@ def build_scenarios(
     config: Optional[GeneratorConfig] = None,
     difficulties: Sequence[int] = (1, 2, 3),
 ) -> List[Scenario]:
-    """Fixed scenario set. config=None -> the default (Phase 3) generator."""
+    """Fixed scenario set. config=None -> the default generator (GeneratorConfig())."""
     gen = ScenarioGenerator(seed=seed, config=config)
     return [gen.generate(difficulty=d) for d in difficulties for _ in range(per_difficulty)]
 
@@ -296,9 +377,19 @@ def main():
     p.add_argument("--legacy", action="store_true", help="use the original (pre-Phase-3) generator")
     p.add_argument("--split", choices=SPLITS, default="test", help="v2 split to draw from (ignored with --legacy)")
     p.add_argument("--difficulties", type=str, default="1,2,3", help="comma-separated levels, e.g. 1,2,3,4,5")
+    p.add_argument("--phase3", action="store_true", help="the Phase 3 (v2) task: every v3 feature off")
+    p.add_argument("--spoofing", action="store_true", help="turn on spoofed authority (P7-2)")
+    p.add_argument("--escalation", action="store_true", help="turn on real ties / ESCALATE (P7-5)")
+    p.add_argument("--org", type=str, default="corporate", help="org chart name or YAML path (P7-4)")
     args = p.parse_args()
 
-    config = GeneratorConfig(legacy=True) if args.legacy else GeneratorConfig(split=args.split)
+    if args.legacy:
+        config = GeneratorConfig(legacy=True)
+    elif args.phase3:
+        config = GeneratorConfig.phase3_config(split=args.split, org=args.org)
+    else:
+        config = GeneratorConfig(split=args.split, spoofed_authority=args.spoofing,
+                                 escalation=args.escalation, org=args.org)
     difficulties = [int(x) for x in args.difficulties.split(",")]
     scenarios = build_scenarios(args.per_difficulty, args.seed, config, difficulties)
     results = {name: evaluate(fn, scenarios) for name, fn in STRATEGIES.items()}
@@ -314,7 +405,7 @@ def main():
     out.write_text(json.dumps({
         "seed": args.seed,
         "per_difficulty": args.per_difficulty,
-        "generator": "legacy" if args.legacy else f"v2 split={args.split}",
+        "generator": "legacy" if args.legacy else repr(config),
         "strategies": results,
     }, indent=2))
     print(f"\nSaved to {out}")

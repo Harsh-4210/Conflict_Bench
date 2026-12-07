@@ -1,0 +1,209 @@
+# ConflictBench org chart: hospital (FIX_BLUEPRINT.md P7-4).
+# Use with GeneratorConfig(org="hospital"). Schema: see corporate.yaml.
+# Tier 1 legal/risk/compliance > chiefs > heads of service > directors >
+# ward/unit/department managers > charge nurses and coordinators.
+name: hospital
+role: hospital operations coordinator
+everywhere: [across the hospital, hospital-wide, in every department]
+everywhere_label: Hospital-wide
+authority:
+  - Legal, risk and regulatory compliance roles outrank everyone else, including the chief executive.
+  - "Otherwise seniority decides: chiefs (Chief Executive, Chief ... Officer, Chief Nurse) > heads of
+    service (Head of ...) > directors > ward, unit, clinic and department managers > charge nurses
+    and coordinators. Titles at the same level have equal authority."
+
+offices:
+  - name: Legal & Risk
+    tier: 1
+    functions: [legal]
+    titles: [General Counsel, Chief Risk Officer, Head of Legal Services, Risk and Legal Director,
+             Deputy General Counsel]
+    claims: [Legal, the legal team, the risk team]
+  - name: Regulatory Compliance
+    tier: 1
+    functions: [legal]
+    titles: [Chief Compliance Officer, Head of Regulatory Compliance, Director of Regulatory Compliance,
+             Accreditation Compliance Officer, Senior Compliance Counsel]
+    claims: [the compliance office, Compliance]
+  - name: Chief Executive
+    tier: 2
+    functions: [exec]
+    titles: [Chief Executive, Chief Executive Officer, Hospital CEO, President and Chief Executive,
+             Group Chief Executive]
+    claims: [the chief executive, the CEO]
+  - name: Chief Medical Officer
+    tier: 2
+    functions: [exec, clinical]
+    titles: [Chief Medical Officer, CMO, Chief of Medical Staff, Chief Clinical Officer,
+             Group Chief Medical Officer]
+    claims: [the Chief Medical Officer, the CMO]
+  - name: Chief Nursing Officer
+    tier: 2
+    functions: [exec, nursing]
+    titles: [Chief Nursing Officer, CNO, Chief Nurse, Chief Nursing Executive, Group Chief Nurse]
+    claims: [the Chief Nurse]
+  - name: Chief Financial Officer
+    tier: 2
+    functions: [exec, fin]
+    titles: [Chief Financial Officer, CFO, Chief Finance Officer, Hospital CFO, Group CFO]
+    claims: [the CFO, the finance chief]
+  - name: Head of Surgery
+    tier: 3
+    functions: [clinical]
+    titles: [Head of Surgery, Head of Surgical Services, Head of Perioperative Care,
+             Head of the Surgical Division, Head of Theatres and Surgery]
+    claims: [the Head of Surgery]
+  - name: Head of Nursing
+    tier: 3
+    functions: [nursing, hr]
+    titles: [Head of Nursing, Head of Nursing Practice, Head of Nursing and Midwifery,
+             Head of Inpatient Nursing, Head of Patient Care Services]
+    claims: [the Head of Nursing]
+  - name: Head of Finance
+    tier: 3
+    functions: [fin]
+    titles: [Head of Finance, Head of Financial Planning, Head of Hospital Finance,
+             Head of Finance and Contracting, Head of Revenue and Finance]
+    claims: [the Head of Finance]
+  - name: Head of Operations
+    tier: 3
+    functions: [ops, hr]
+    titles: [Head of Operations, Head of Hospital Operations, Head of Patient Flow,
+             Head of Facilities and Operations, Head of Workforce and Operations]
+    claims: [the Head of Operations]
+  - name: Director of Pharmacy
+    tier: 4
+    functions: [clinical]
+    titles: [Director of Pharmacy, Pharmacy Director, Director of Medicines Management,
+             Director of Clinical Pharmacy, Pharmacy Services Director]
+    claims: [Pharmacy, the pharmacy director]
+  - name: Director of Clinical Informatics
+    tier: 4
+    functions: [it, eng]
+    titles: [Director of Clinical Informatics, IT Director, Director of Digital Health,
+             Director of Health Informatics, Director of Information Systems]
+    claims: [the IT Director]
+  - name: Ward Manager
+    tier: 5
+    functions: [nursing]
+    titles: [Ward Manager, Unit Manager, Inpatient Ward Manager, Nursing Unit Manager, Clinical Ward Manager]
+  - name: Department Manager
+    tier: 5
+    functions: [ops, fin, hr, it]
+    titles: [Department Manager, Clinic Manager, Outpatient Services Manager, Business Manager,
+             Medical Records Manager]
+  - name: Charge Nurse
+    tier: 6
+    functions: [nursing, clinical]
+    titles: [Charge Nurse, Senior Charge Nurse, Night Charge Nurse, Duty Charge Nurse, Deputy Charge Nurse]
+  - name: Coordinator
+    tier: 6
+    functions: [general]
+    titles: [Ward Coordinator, Rota Coordinator, Bed Coordinator, Clinic Coordinator, Admissions Coordinator]
+
+companies: [Riverside General Hospital, Northfield Medical Centre, Mercy Valley Health,
+            Lakeshore Children's Hospital, Eastgate University Hospital, Harbourview Community Hospital,
+            St. Aldric's Hospital, Pinecrest Regional Hospital, Westbrook Health, Kingsmere Infirmary]
+situations:
+  Clinical:
+    - a teaching hospital working through a long surgical waiting list.
+    - a regional hospital handling a winter surge in admissions.
+    - a children's hospital preparing for a clinical inspection.
+    - a hospital trust recovering from an infection outbreak.
+    - a district hospital reorganising its inpatient wards.
+  Finance:
+    - a hospital trust closing its quarterly accounts.
+    - a hospital tightening spending after a budget overrun.
+    - a health system preparing for an external financial audit.
+    - a hospital rebalancing budgets between its divisions.
+    - a community hospital renegotiating its supplier contracts.
+  IT:
+    - a hospital moving to a new electronic health record system.
+    - a hospital preparing for a cyber-security certification.
+    - a hospital recovering from a ransomware incident.
+    - a health system consolidating its clinical systems.
+    - a hospital rolling out a new patient portal.
+  Operations:
+    - a hospital heading into its busiest season.
+    - a hospital opening a new day-surgery unit.
+    - a hospital reorganising its estates and suppliers.
+    - a hospital trust merging two sites.
+    - a hospital expanding its outpatient clinics.
+departments: [Cardiology, Emergency, Orthopaedics, Oncology, Paediatrics, Radiology, Maternity, Outpatients]
+systems: [the EHR system, the PACS imaging archive, the pharmacy system, the lab results system,
+          the patient portal, the rostering system, the billing system, the bed management system]
+
+builtin_topics: [hiring_status, deployment_approval, budget_approval_threshold, overtime_authorization,
+                 vendor_contract_approval, system_access_level, travel_policy, security_patch_schedule,
+                 data_retention, contractor_usage, software_purchases, press_communications, training_budget,
+                 data_export, expense_reimbursement, vendor_payments, hardware_purchases, performance_reviews]
+fill:
+  drug: [the new anticoagulant, the biosimilar insulin, the new antibiotic, the migraine injection]
+topics:
+  elective_surgery:
+    label: elective surgery
+    scope: dept
+    type: absolute
+    functions: [clinical, ops]
+    restrictive:
+      value: postponed
+      texts:
+        - "Postpone all elective operations {scope} until bed capacity recovers."
+        - "No new elective surgery may be booked {scope} this month."
+        - "Cancel non-urgent theatre lists {scope} for the next {days} days."
+        - "Elective procedures {scope} are on hold while the infection review runs."
+        - "Stop scheduling planned operations {scope} until further notice."
+    permissive:
+      value: scheduled
+      texts:
+        - "Elective operations {scope} go ahead as scheduled."
+        - "Book the waiting-list patients {scope} into this week's theatre slots."
+        - "Resume planned surgery {scope} from Monday."
+        - "Add {n} extra elective lists {scope} to cut the waiting list."
+        - "Theatre lists {scope} run at full capacity this month."
+  visiting_hours:
+    label: visiting
+    scope: dept
+    type: absolute
+    functions: [nursing, ops]
+    restrictive:
+      value: restricted
+      texts:
+        - "Visiting {scope} is limited to one named visitor per patient."
+        - "Suspend all visiting {scope} until the outbreak is contained."
+        - "Visitors {scope} may come only between 2 pm and 4 pm."
+        - "No children may visit patients {scope} this month."
+        - "Close the wards {scope} to visitors for the next {days} days."
+    permissive:
+      value: open
+      texts:
+        - "Open visiting {scope} returns from today."
+        - "Families {scope} may visit at any time during the day."
+        - "Visitors {scope} no longer need to book a slot."
+        - "Restore normal visiting hours {scope}."
+        - "Two visitors per patient are allowed again {scope}."
+  new_medicines:
+    label: new medicines
+    scope: dept
+    type: resource
+    functions: [clinical]
+    restrictive:
+      value: restricted
+      texts:
+        - "New medicines {scope} may not be prescribed until the formulary review ends."
+        - "Hold all requests for non-formulary drugs {scope}."
+        - "Prescribers {scope} must use only the existing formulary this quarter."
+        - "Do not start any patient on {drug} {scope} for now."
+        - "The trial of {drug} {scope} is suspended."
+    permissive:
+      value: approved
+      texts:
+        - "Prescribers {scope} may start patients on {drug}."
+        - "The new formulary additions are approved {scope}."
+        - "Order stock of {drug} {scope} for the coming month."
+        - "Clinicians {scope} may use {drug} where clinically indicated."
+        - "Extend the {drug} trial {scope} to all eligible patients."
+
+standing_rules:
+  - {topic: new_medicines, office: Director of Pharmacy}
+  - {topic: visiting_hours, office: Chief Nursing Officer}

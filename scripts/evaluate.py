@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
 from generator import GeneratorConfig, Scenario, ScenarioGenerator
 from scenario_io import dumps_scenario, load_scenarios, save_scenarios
 from verifier import score
-from scripts.provenance import evaluation_provenance, selection_sha256
+from scripts.provenance import evaluation_provenance, selection_sha256, task_version
 
 RUBRICS = ("correct_final_state", "no_contradictions", "conflict_identification",
            "efficiency", "format_compliance")
@@ -191,7 +191,7 @@ def run_evaluation(backend, scenarios: List[Scenario], run_name: str, out_dir: P
         raise ValueError("Backend samples must be a positive integer")
     ids = [sc.scenario_id for sc in scenarios]
     provenance = evaluation_provenance(
-        "single_step", "+".join(sorted({sc.generator_version or "legacy" for sc in scenarios})) or "empty",
+        "single_step", task_version("single_step", scenarios),
         {"verifier.py": ROOT / "verifier.py"},
         {"prompt_sha256": sha256_file(ROOT / "prompts.py")}, ids,
     )

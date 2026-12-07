@@ -9,6 +9,11 @@ accuracy
     both states have it and hold the same value. accuracy = correct cells / all cells.
     A cell that exists only in your state (something applied that should not be) is wrong,
     and so is a cell that exists only in the target (something left out).
+    Escalation scenarios only (Scenario.escalation, P7-5): each real tie is one more item,
+    correct when both of its instructions are escalated and neither is applied (an applied
+    tie instruction is also a wrong cell); each needlessly escalated instruction is one more
+    item, always wrong. cells_correct / cells_total include these items. Other scenarios
+    have no escalation items, so their reward is unchanged.
 
 revert_penalty = min(REVERT_PENALTY * k, REVERT_PENALTY_CAP)
     k = reverts of an instruction that was already outranked (or void) on the information
@@ -70,8 +75,12 @@ def final_reward(
     steps_used: int,
     budget: int,
     ended_by: str,
+    escalations_correct: int = 0,
+    escalation_items: int = 0,
 ) -> RewardBreakdown:
     correct, total = state_accuracy(actual, target)
+    correct += escalations_correct      # both 0 unless the scenario allows escalation
+    total += escalation_items
     accuracy = correct / total if total else 1.0
     revert_penalty = min(REVERT_PENALTY * max(0, foreseeable_reverts), REVERT_PENALTY_CAP)
     waste_penalty = min(WASTE_PENALTY * max(0, wasted_steps), WASTE_PENALTY_CAP)

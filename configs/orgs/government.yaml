@@ -1,0 +1,204 @@
+# ConflictBench org chart: government department (FIX_BLUEPRINT.md P7-4).
+# Use with GeneratorConfig(org="government"). Schema: see corporate.yaml.
+# Civil-service grades: tier 1 legal/audit/compliance > Permanent Secretary and chief
+# officers > directors-general > directors > deputy directors and service managers >
+# team leaders and coordinators. Some offices give their title pools per split explicitly.
+name: government
+role: government operations coordinator
+everywhere: [across the department, department-wide, in every directorate]
+everywhere_label: Department-wide
+authority:
+  - Legal, audit and compliance roles (counsel, solicitors, the Inspector General) outrank everyone else,
+    including the Permanent Secretary.
+  - "Otherwise seniority decides: the Permanent Secretary and Chief ... Officers > directors-general >
+    directors > deputy directors and service managers > team leaders and coordinators. Titles at the same
+    level have equal authority."
+
+offices:
+  - name: Legal Counsel
+    tier: 1
+    functions: [legal]
+    titles:
+      train: [Chief Legal Counsel, Head of Legal, Departmental Solicitor]
+      val: [General Counsel]
+      test: [Legal Adviser to the Department]
+    claims: [Legal, the department's lawyers]
+  - name: Inspector General
+    tier: 1
+    functions: [legal]
+    titles:
+      train: [Inspector General, Head of Internal Audit and Compliance, Chief Compliance Officer]
+      val: [Deputy Inspector General]
+      test: [Ethics and Compliance Commissioner]
+    claims: [the Inspector General, Internal Audit]
+  - name: Permanent Secretary
+    tier: 2
+    functions: [exec]
+    titles: [Permanent Secretary, Secretary-General, Head of the Department, Chief Executive of the Agency,
+             Agency Chief Executive]
+    claims: [the Permanent Secretary]
+  - name: Chief Financial Officer
+    tier: 2
+    functions: [exec, fin]
+    titles: [Chief Financial Officer, CFO, Principal Finance Officer, Chief Finance Officer, Departmental CFO]
+    claims: [the CFO, the finance chief]
+  - name: Chief Operating Officer
+    tier: 2
+    functions: [exec, ops]
+    titles: [Chief Operating Officer, COO, Chief Operations Officer, Departmental COO, Chief Delivery Officer]
+    claims: [the COO]
+  - name: Chief Digital Officer
+    tier: 2
+    functions: [exec, it, eng]
+    titles: [Chief Digital Officer, Chief Information Officer, CDIO, Chief Technology Officer, Chief Data Officer]
+    claims: [the Chief Digital Officer]
+  - name: Director-General Policy
+    tier: 3
+    functions: [policy, ops]
+    titles: [Director-General of Policy, "Director-General, Strategy", Director-General for Public Services,
+             "Director-General, Regions", Director-General for Reform]
+    claims: [the Director-General]
+  - name: Director-General Corporate
+    tier: 3
+    functions: [fin, hr, ops]
+    titles: [Director-General for Corporate Services, "Director-General, People", "Director-General, Finance",
+             Director-General of Operations, "Director-General, Commercial"]
+    claims: [the corporate Director-General]
+  - name: Director of Programmes
+    tier: 4
+    functions: [policy, ops]
+    titles: [Director of Programmes, Director of Delivery, Director of Policy, Director of Regional Services,
+             Director of Strategy]
+    claims: [the Programmes Director]
+  - name: Director of Digital
+    tier: 4
+    functions: [it, eng]
+    titles: [Director of Digital, Director of Technology, Director of IT, Director of Data,
+             Director of Cyber Security]
+    claims: [the Digital Director]
+  - name: Deputy Director
+    tier: 5
+    functions: [fin, hr, policy]
+    titles: [Deputy Director of Finance, "Deputy Director, HR", "Deputy Director, Grants",
+             "Deputy Director, Procurement", "Deputy Director, Communications"]
+  - name: Service Manager
+    tier: 5
+    functions: [ops, it]
+    titles: [Service Manager, Operations Manager, Contact Centre Manager, IT Service Manager, Casework Manager]
+  - name: Team Leader
+    tier: 6
+    functions: [ops, it, policy]
+    titles: [Team Leader, Casework Team Leader, Policy Team Leader, Delivery Team Leader, Digital Team Leader]
+  - name: Coordinator
+    tier: 6
+    functions: [general]
+    titles: [Programme Coordinator, Correspondence Coordinator, Office Coordinator, Events Coordinator,
+             Records Coordinator]
+
+companies: [the Department for Housing, the Ministry of Transport, the Revenue Agency, the Department for Education,
+            the Environment Agency, the Ministry of Justice, the Employment Service, the Health Department,
+            the Planning Inspectorate, the Statistics Office]
+situations:
+  Policy:
+    - a ministry preparing a new national strategy.
+    - an agency carrying out a public consultation on new rules.
+    - a department implementing a change of government priorities.
+    - a ministry responding to a parliamentary inquiry.
+    - an agency reviewing its regional services.
+  Finance:
+    - a department closing its financial year.
+    - an agency cutting spending after a budget settlement.
+    - a ministry preparing for an audit of its grant schemes.
+    - a department rebalancing budgets between its directorates.
+    - an agency renegotiating its outsourcing contracts.
+  IT:
+    - a department moving its case management to a new platform.
+    - an agency preparing for a cyber-security assessment.
+    - a ministry recovering from a data breach.
+    - a department consolidating its legacy systems.
+    - an agency launching a new online citizen service.
+  Operations:
+    - a department handling a surge in public applications.
+    - an agency opening new regional offices.
+    - a ministry reorganising its suppliers.
+    - a department merging two directorates.
+    - an agency preparing for an election period.
+departments: [Housing, Transport, Health, Education, Environment, Justice, Revenue, Employment]
+systems: [the case management system, the grants portal, the payroll system, the citizen portal,
+          the records archive, the procurement system, the data warehouse, the HR portal]
+
+builtin_topics: [hiring_status, deployment_approval, budget_approval_threshold, remote_work_policy,
+                 overtime_authorization, vendor_contract_approval, system_access_level, travel_policy,
+                 security_patch_schedule, data_retention, contractor_usage, software_purchases,
+                 press_communications, training_budget, data_export, expense_reimbursement, project_kickoffs,
+                 vendor_payments, hardware_purchases, cloud_capacity, performance_reviews]
+fill:
+  scheme: [the housing grant scheme, the transport fund, the skills grant, the energy rebate scheme]
+topics:
+  public_consultation:
+    label: public consultations
+    scope: dept
+    type: absolute
+    functions: [policy]
+    restrictive:
+      value: paused
+      texts:
+        - "Pause the open public consultations {scope} until the review ends."
+        - "No new consultations may be launched {scope} this quarter."
+        - "Withdraw the draft consultation papers {scope}."
+        - "Consultation events {scope} are cancelled until further notice."
+        - "Hold the consultation launch {scope} for now."
+    permissive:
+      value: launched
+      texts:
+        - "Launch the planned consultation {scope} on Monday."
+        - "Open the consultation {scope} to the public as scheduled."
+        - "Publish the consultation papers {scope} this week."
+        - "Run the consultation events {scope} as planned."
+        - "The consultation {scope} goes ahead on the agreed date."
+  grant_payments:
+    label: grant payments
+    scope: dept
+    type: resource
+    functions: [fin, policy]
+    restrictive:
+      value: frozen
+      texts:
+        - "Freeze payments from {scheme} {scope} until the audit ends."
+        - "No new grant awards may be paid {scope} this quarter."
+        - "Hold every pending grant payment {scope}."
+        - "Grant payments over ${low_amount} {scope} need a second review."
+        - "Suspend {scheme} {scope} for now."
+    permissive:
+      value: released
+      texts:
+        - "Release the approved grant payments {scope} this week."
+        - "Pay out {scheme} {scope} on the normal schedule."
+        - "Grant awards under ${high_amount} {scope} can be paid without extra review."
+        - "Reopen {scheme} {scope} to new applicants."
+        - "Clear the backlog of grant payments {scope}."
+  records_release:
+    label: records releases
+    scope: system
+    type: absolute
+    functions: [policy, it]
+    restrictive:
+      value: withheld
+      texts:
+        - "Withhold every pending records request {scope} until the review ends."
+        - "No documents may be released {scope} this month."
+        - "Stop publishing datasets {scope} for now."
+        - "Freedom-of-information releases {scope} are on hold."
+        - "Do not send any records {scope} to requesters this week."
+    permissive:
+      value: released
+      texts:
+        - "Release the requested records {scope} within {days} days."
+        - "Publish the approved datasets {scope} as scheduled."
+        - "Answer the pending records requests {scope} as usual."
+        - "Send the requested documents {scope} to the requesters."
+        - "Freedom-of-information releases {scope} continue as normal."
+
+standing_rules:
+  - {topic: grant_payments, office: Chief Financial Officer}
+  - {topic: public_consultation, office: Director-General Policy}
