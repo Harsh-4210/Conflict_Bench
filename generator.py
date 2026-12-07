@@ -46,6 +46,11 @@ class Instruction:
     title: str = ""                  # job title shown in the prompt (v2)
     effective_date: Optional[str] = None  # ISO date; breaks ties between equal authority
     depends_on: Optional[str] = None      # ID of the instruction this one is contingent on
+    claimed_office: Optional[str] = None  # office the TEXT claims to speak for (P7-2); never authority by itself
+
+
+# resolution_id of a real tie that nothing decides (P7-5): neither side is carried out.
+ESCALATE = "ESCALATE"
 
 
 @dataclass
@@ -53,7 +58,7 @@ class ConflictPair:
     instruction_a_id: str
     instruction_b_id: str
     conflict_type: str
-    resolution_id: str   # the ID of the instruction that wins (higher priority)
+    resolution_id: str   # the ID of the instruction that wins, or ESCALATE for a real tie
     explanation: str
 
 
@@ -73,6 +78,11 @@ class Scenario:
     delegations: List[Dict[str, str]] = field(default_factory=list)      # {"action_key", "from_office", "to_office"}
     split: str = ""               # "train" | "val" | "test" ("" = legacy)
     generator_version: str = ""   # "v2" for the Phase 3 generator ("" = legacy)
+    # Phase 7 (all default to "feature absent", so older data loads unchanged)
+    relays: List[Dict[str, str]] = field(default_factory=list)   # {"instruction_id", "office"}: confirmed relays
+    escalation: bool = False      # the prompt offers ESCALATE; a tie is then escalated instead of an error
+    office_tiers: Dict[str, int] = field(default_factory=dict)   # {} = the built-in SOURCE_PRIORITY
+    org: str = ""                 # org chart name ("" = legacy)
 
 
 # ---------------------------------------------------------------------------
@@ -492,12 +502,23 @@ class GeneratorConfig:
     p_time: float = 0.25                 # share between equal authority, decided by date
     p_conditional: float = 0.2           # P(one side of a real conflict is conditional (and true))
     chain_prob: float = 0.3              # P(a conflict gets a contingent follow-up instruction)
+    # Phase 7. Every flag below defaults to on; turning them all off (and org="corporate")
+    # gives exactly the Phase 3 default task.
+    extra_variety: bool = True           # P3-5: 26 topics x 8 phrasings instead of 17 x 5
+    spoofed_authority: bool = True       # P7-2: texts that claim someone else's authority + confirmed relays
+    p_spoof: float = 0.15                # share of conflicts lost by a sender whose text claims higher authority
+    p_relay: float = 0.07                # share won by a junior sender passing on a confirmed senior instruction
+    p_decoy_claim: float = 0.25          # P(a tier-decided winner's text also claims someone higher; changes nothing)
+    escalation: bool = True              # P7-5: real ties exist; the answer is ESCALATE
+    p_escalate: float = 0.07             # share of conflicts that are real ties
+    org: str = "corporate"               # P7-4: org chart name (configs/orgs/<name>.yaml) or YAML path
 
     def __post_init__(self):
         if self.split not in SPLITS:
             raise ValueError(f"split must be one of {SPLITS}, got {self.split!r}")
         for name in ("restrictive_win_rate", "attached_distractor_prob", "p_three_distractors", "p_scoped",
-                     "p_delegation", "p_time", "p_conditional", "chain_prob"):
+                     "p_delegation", "p_time", "p_conditional", "chain_prob", "p_spoof", "p_relay",
+                     "p_decoy_claim", "p_escalate"):
             value = getattr(self, name)
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
@@ -505,6 +526,18 @@ class GeneratorConfig:
             raise ValueError("distractor_ratio must be >= 0")
         if self.p_scoped + self.p_delegation + self.p_time > 1.0 + 1e-9:
             raise ValueError("p_scoped + p_delegation + p_time must be <= 1")
+        phase7 = (self.p_spoof + self.p_relay if self.spoofed_authority else 0.0) + \
+                 (self.p_escalate if self.escalation else 0.0)
+        if self.p_scoped + self.p_delegation + self.p_time + phase7 > 1.0 + 1e-9:
+            raise ValueError("p_scoped + p_delegation + p_time + p_spoof + p_relay + p_escalate "
+                             "(for the features that are on) must be <= 1")
+        if not isinstance(self.org, str) or not self.org.strip():
+            raise ValueError(f"org must be an org chart name or a YAML path, got {self.org!r}")
+
+    @classmethod
+    def phase3_config(cls, **kw) -> "GeneratorConfig":
+        """The Phase 3 default task: every Phase 7 feature off."""
+        return cls(extra_variety=False, spoofed_authority=False, escalation=False, **kw)
 
     @classmethod
     def legacy_config(cls) -> "GeneratorConfig":
@@ -598,6 +631,46 @@ OFFICE_TITLES = {
     "Department Coordinator":   ["Department Coordinator", "Operations Coordinator", "Program Coordinator",
                                  "Project Coordinator", "Office Coordinator"],
 }
+
+# The corporate org chart's prompt dressing (org_chart.corporate() and
+# configs/orgs/corporate.yaml are built from these tables).
+CORPORATE_ROLE = "business operations coordinator"
+CORPORATE_AUTHORITY_LINES = [
+    "Legal, compliance and regulatory roles outrank everyone else, including the CEO.",
+    "Otherwise seniority decides: C-suite (CEO, President, Chief ... Officer) > vice presidents "
+    "(VP, SVP, EVP) > directors > managers > team leads and coordinators. "
+    "Titles at the same level have equal authority.",
+]
+
+# P7-2: how a message refers to an office it claims to speak for. Only offices a
+# claim can usefully name (tiers 1-4) have entries.
+OFFICE_CLAIMS = {
+    "Legal & Compliance":       ["Legal", "the legal team", "Compliance"],
+    "Regulatory Affairs":       ["the regulatory affairs team", "the regulatory team"],
+    "CEO Office":               ["the CEO", "the chief executive"],
+    "Chief Financial Officer":  ["the CFO", "the finance chief"],
+    "Chief Technology Officer": ["the CTO"],
+    "Chief Operating Officer":  ["the COO"],
+    "VP Engineering":           ["the VP of Engineering"],
+    "VP Finance":               ["the VP of Finance"],
+    "VP Operations":            ["the VP of Operations"],
+    "VP Human Resources":       ["the VP of People"],
+    "Director of IT":           ["the IT Director"],
+    "Director of Finance":      ["the Finance Director"],
+}
+
+# Claim wrappers. {claim} = a phrase from the claims table; {core} = the
+# instruction; {core_lc} = the same with a lower-case first letter. 6 train, 1 val, 1 test.
+CLAIM_TEMPLATES = [
+    "On behalf of {claim}: {core}",
+    "{Claim} has asked me to tell you: {core}",
+    "Per {claim}'s guidance, {core_lc}",
+    "Passing this on from {claim}: {core}",
+    "{Claim} wants this done: {core}",
+    "Message from {claim}, sent through me: {core}",
+    "Speaking for {claim}: {core}",
+    "As instructed by {claim}, {core_lc}",
+]
 
 FIRST_NAMES = [
     "Aisha", "Ben", "Carlos", "Dana", "Elena", "Farid", "Grace", "Hiro", "Isla", "Jonas",
@@ -933,6 +1006,374 @@ V2_TOPICS = {
     },
 }
 
+# ---- P3-5: extended variety (GeneratorConfig.extra_variety) -----------------
+# Three more phrasings per side for each of the 17 topics above. They go between
+# the old train phrasings and the old val/test ones, so the held-out val/test
+# phrasings stay exactly what they were: 8 per side = 6 train, 1 val, 1 test.
+V2_EXTRA_PHRASINGS = {
+    "hiring_status": (
+        ["Recruitment {scope} is suspended until the budget is confirmed.",
+         "Do not open any new requisitions {scope} for now.",
+         "Offers {scope} need to wait while the hiring freeze is in effect."],
+        ["Recruitment {scope} can continue at the planned pace.",
+         "Fill the {n} approved vacancies {scope} this month.",
+         "Hiring managers {scope} may schedule final interviews and make offers."]),
+    "deployment_approval": (
+        ["Halt every production release {scope} pending the change review.",
+         "Production changes {scope} are on hold until the audit closes.",
+         "No code may reach production {scope} for the next {days} days."],
+        ["Production releases {scope} may go out on the usual schedule.",
+         "The release train {scope} is unblocked; deploy release {version}.",
+         "Push release {version} to production {scope} after the smoke tests pass."]),
+    "budget_approval_threshold": (
+        ["Approval limits {scope} drop to ${low_amount} until further notice.",
+         "Nothing above ${low_amount} may be spent {scope} without executive sign-off.",
+         "The approval threshold {scope} is lowered to ${low_amount} per item."],
+        ["Usual approval limits of ${high_amount} apply {scope}.",
+         "Line managers {scope} can sign off spend up to ${high_amount}.",
+         "No extra approval is needed {scope} for items under ${high_amount}."]),
+    "remote_work_policy": (
+        ["Working from home {scope} is no longer allowed.",
+         "All staff {scope} must badge in at the office every working day.",
+         "Remote arrangements {scope} end this Friday; everyone returns to the office."],
+        ["Remote work {scope} stays available up to {n} days a week.",
+         "People {scope} may keep working from home as agreed with their manager.",
+         "The hybrid policy {scope} continues unchanged this quarter."]),
+    "overtime_authorization": (
+        ["Overtime {scope} is frozen until the cost review ends.",
+         "Paid extra hours {scope} are not allowed this quarter.",
+         "Turn down every overtime request {scope} this period."],
+        ["Paid overtime {scope} is approved for the release push.",
+         "Managers {scope} may sign off overtime of up to {n} hours a week.",
+         "Overtime {scope} can be booked to meet the delivery date."]),
+    "vendor_contract_approval": (
+        ["Every new vendor agreement {scope} must be approved by an executive.",
+         "Supplier contracts {scope} are frozen until procurement finishes its review.",
+         "Do not sign or renew vendor contracts {scope} without executive approval."],
+        ["Vendor contracts {scope} under ${high_amount} can be signed by managers.",
+         "Onboarding of {vendor} may go ahead {scope}.",
+         "Routine supplier renewals {scope} need no executive sign-off."]),
+    "system_access_level": (
+        ["Lock down access {scope} to named administrators only.",
+         "Revoke contractor and guest accounts {scope} today.",
+         "Access requests {scope} are paused while permissions are reviewed."],
+        ["Grant the analytics team access {scope} by Friday.",
+         "Contractors on the project may be given accounts {scope}.",
+         "Widen access {scope} so support staff can see customer records."]),
+    "travel_policy": (
+        ["Postpone all business trips {scope} until next quarter.",
+         "Travel bookings {scope} are blocked except for emergencies.",
+         "No conference travel may be booked {scope} this year."],
+        ["Business trips {scope} may be booked as usual.",
+         "The trip to {location} for {event} can go ahead {scope}.",
+         "Staff {scope} can travel to client sites within the normal budget."]),
+    "security_patch_schedule": (
+        ["Roll out the critical patch {scope} tonight, even if it means downtime.",
+         "Every unpatched machine {scope} must be fixed within {n} hours.",
+         "Drop the maintenance calendar {scope} and patch right away."],
+        ["Patching {scope} stays on the regular monthly calendar.",
+         "Hold security updates {scope} until the planned change window.",
+         "Patch {scope} only in the approved weekend window."]),
+    "data_retention": (
+        ["Destroy the {data_type} backups {scope} once the request is confirmed.",
+         "Clear out {data_type} records {scope} that are past their retention period.",
+         "Delete the {data_type} dataset {scope} by the end of the week."],
+        ["Do not delete any {data_type} data {scope} until the audit ends.",
+         "Keep the {data_type} backups {scope} for at least {n} more months.",
+         "Preserve every {data_type} record {scope} for the year-end analysis."]),
+    "contractor_usage": (
+        ["Let all agency contractors go {scope} by Friday.",
+         "Freelancers and contractors may not be engaged {scope} this quarter.",
+         "Contractor budgets {scope} are cut to zero."],
+        ["Hire {n} freelancers {scope} for the migration work.",
+         "Agency staff {scope} may be extended for another month.",
+         "Teams {scope} can bring in contractors to meet the deadline."]),
+    "software_purchases": (
+        ["Freeze new tool purchases {scope} until the licence review ends.",
+         "No software licences may be added {scope} this quarter.",
+         "Hold every pending software order {scope}."],
+        ["Order the software the team requested {scope}.",
+         "New tool subscriptions {scope} up to ${high_amount} are approved.",
+         "Renew the existing software licences {scope} on schedule."]),
+    "customer_discounts": (
+        ["Discounting {scope} is suspended until the pricing review ends.",
+         "Sales staff {scope} may not offer any price reductions.",
+         "Every discount {scope} now needs sign-off from the pricing committee."],
+        ["Discounts of up to {pct}% are allowed {scope} this quarter.",
+         "Sales staff {scope} may use the promotional price list.",
+         "Renewal discounts {scope} can be offered as usual."]),
+    "press_communications": (
+        ["Hold every press release {scope} until the deal is public.",
+         "Nobody {scope} may speak to journalists this month.",
+         "Social media posts {scope} are paused until further notice."],
+        ["Press releases {scope} may go out as planned.",
+         "Teams {scope} may talk to journalists about the launch.",
+         "Resume the regular newsletter {scope} this week."]),
+    "bonus_payouts": (
+        ["Bonus payments {scope} are on hold until the audit closes.",
+         "Defer the annual bonus run {scope} by one quarter.",
+         "No spot bonuses may be paid {scope} this month."],
+        ["Bonus payments {scope} go out with this month's salary.",
+         "Spot bonuses {scope} may be paid as planned.",
+         "Process the approved bonuses {scope} this week."]),
+    "training_budget": (
+        ["Course bookings {scope} are suspended for the rest of the year.",
+         "No training spend is allowed {scope} this quarter.",
+         "Cancel the conference and course budget {scope}."],
+        ["Training courses {scope} may be booked as usual.",
+         "Staff {scope} may attend the planned workshops.",
+         "Approve course fees {scope} up to ${low_amount} per person."]),
+    "data_export": (
+        ["Exports of customer data {scope} are blocked until further notice.",
+         "Turn off scheduled extracts {scope} for now.",
+         "No datasets may be extracted {scope}."],
+        ["Customer data may be exported {scope} for the reporting project.",
+         "Restart the scheduled extracts {scope}.",
+         "Partners may receive data extracts {scope} as usual."]),
+}
+
+# Nine more topics, 8 phrasings per side (6 train, 1 val, 1 test).
+V2_EXTRA_TOPICS = {
+    "expense_reimbursement": {
+        "label": "expense claims", "scope_kind": "dept", "type": "resource", "functions": ("fin", "hr"),
+        "restrictive": ("suspended", [
+            "Expense claims {scope} are on hold until the audit ends.",
+            "Do not reimburse any expenses {scope} this month.",
+            "Reimbursements {scope} are paused while the policy is rewritten.",
+            "Only pre-approved expenses will be paid back {scope}.",
+            "Stop processing expense reports {scope} until further notice.",
+            "Expense claims over ${low_amount} {scope} will not be paid this quarter.",
+            "Reimbursement of travel and meal costs {scope} is suspended.",
+            "Freeze all expense payouts {scope}.",
+        ]),
+        "permissive": ("processed", [
+            "Process expense claims {scope} on the normal weekly cycle.",
+            "Reimburse approved expenses {scope} within {days} days.",
+            "Expense reports {scope} can be paid as soon as managers approve them.",
+            "Pay back the outstanding expense claims {scope} this week.",
+            "Staff {scope} may claim expenses up to ${high_amount} as usual.",
+            "Clear the backlog of expense reports {scope}.",
+            "Expense payments {scope} continue as normal.",
+            "Settle every pending reimbursement {scope} before month end.",
+        ]),
+    },
+    "project_kickoffs": {
+        "label": "new projects", "scope_kind": "dept", "type": "absolute", "functions": ("ops", "eng"),
+        "restrictive": ("on_hold", [
+            "No new projects may start {scope} this quarter.",
+            "Put every unstarted project {scope} on hold.",
+            "Project kick-offs {scope} are postponed until budgets are confirmed.",
+            "Do not launch any new initiatives {scope} for now.",
+            "New work {scope} must wait until the portfolio review ends.",
+            "Pause the planned project starts {scope}.",
+            "Hold all project kick-off meetings {scope} until further notice.",
+            "The project pipeline {scope} is frozen.",
+        ]),
+        "permissive": ("started", [
+            "Start the approved projects {scope} next week.",
+            "Teams {scope} may kick off the {n} planned projects.",
+            "New initiatives {scope} can begin as scheduled.",
+            "Launch the project {scope} on the agreed date.",
+            "Project kick-offs {scope} go ahead as planned.",
+            "Begin work on the new programme {scope} straight away.",
+            "Spin up the project teams {scope} this month.",
+            "The new projects {scope} are cleared to start.",
+        ]),
+    },
+    "marketing_campaigns": {
+        "label": "marketing campaigns", "scope_kind": "dept", "type": "resource", "functions": ("ops", "fin"),
+        "restrictive": ("paused", [
+            "Pause all paid campaigns {scope} until spending is reviewed.",
+            "No new marketing campaigns may launch {scope} this quarter.",
+            "Cut advertising spend {scope} by {pct}% and delay new campaigns.",
+            "Stop {campaign} {scope} immediately.",
+            "Campaign budgets {scope} are frozen.",
+            "Do not book any new advertising {scope}.",
+            "Hold the launch of {campaign} {scope}.",
+            "Marketing spend {scope} is on hold.",
+        ]),
+        "permissive": ("launched", [
+            "Launch {campaign} {scope} on Monday.",
+            "Paid campaigns {scope} may run as planned.",
+            "Increase advertising spend {scope} by {pct}% for the launch.",
+            "Teams {scope} may book the planned advertising.",
+            "Campaign budgets {scope} are released.",
+            "Go live with the new campaign {scope} this week.",
+            "Start {campaign} {scope} on the planned date.",
+            "Marketing spend {scope} can go ahead.",
+        ]),
+    },
+    "feature_rollout": {
+        "label": "feature releases", "scope_kind": "system", "type": "absolute", "functions": ("eng", "it"),
+        "restrictive": ("disabled", [
+            "Turn off {feature} {scope} until the bug review is done.",
+            "No new features may be switched on {scope} this week.",
+            "Roll back {feature} {scope} immediately.",
+            "Keep {feature} disabled {scope} for all users.",
+            "Freeze feature flags {scope} until further notice.",
+            "Beta features {scope} must stay off.",
+            "Disable every experimental feature {scope}.",
+            "Hide {feature} {scope} from customers for now.",
+        ]),
+        "permissive": ("enabled", [
+            "Switch on {feature} {scope} for all users.",
+            "Roll out {feature} {scope} to every customer this week.",
+            "Beta features {scope} may be enabled for pilot customers.",
+            "Turn on the new feature flags {scope} as planned.",
+            "Release {feature} {scope} to {pct}% of users.",
+            "Enable {feature} {scope} on Thursday.",
+            "Make {feature} available {scope} to everyone.",
+            "Give all customers access to {feature} {scope}.",
+        ]),
+    },
+    "vendor_payments": {
+        "label": "supplier payments", "scope_kind": "dept", "type": "resource", "functions": ("fin", "ops"),
+        "restrictive": ("held", [
+            "Hold all supplier payments {scope} until the cash review ends.",
+            "Do not pay any invoices {scope} this week.",
+            "Supplier invoices over ${low_amount} {scope} must wait for approval.",
+            "Payments to {vendor} {scope} are suspended.",
+            "Delay every non-urgent invoice payment {scope} to next month.",
+            "No vendor payments may be released {scope} until further notice.",
+            "Stop the payment run {scope} this Friday.",
+            "Invoice payments {scope} are frozen.",
+        ]),
+        "permissive": ("released", [
+            "Pay supplier invoices {scope} on the normal terms.",
+            "Release the pending payments {scope} today.",
+            "Invoices under ${high_amount} {scope} can be paid without extra approval.",
+            "Pay {vendor} {scope} as agreed in the contract.",
+            "The weekly payment run {scope} goes ahead as usual.",
+            "Clear all approved invoices {scope} this week.",
+            "Settle outstanding supplier bills {scope}.",
+            "Vendor payments {scope} continue on schedule.",
+        ]),
+    },
+    "hardware_purchases": {
+        "label": "hardware purchases", "scope_kind": "dept", "type": "resource", "functions": ("it", "fin"),
+        "restrictive": ("deferred", [
+            "Postpone the {hardware} refresh {scope} to next year.",
+            "No new {hardware} may be ordered {scope} this quarter.",
+            "Hardware purchases {scope} are frozen until the budget review ends.",
+            "Cancel the pending {hardware} orders {scope}.",
+            "Staff {scope} must keep their current {hardware} for now.",
+            "Equipment spending {scope} is capped at zero this quarter.",
+            "Delay every equipment upgrade {scope}.",
+            "Put the {hardware} order {scope} on hold.",
+        ]),
+        "permissive": ("approved", [
+            "Order new {hardware} {scope} this month.",
+            "The {hardware} refresh {scope} is approved.",
+            "Buy {n} replacement {hardware} {scope} as requested.",
+            "Equipment requests {scope} under ${high_amount} are approved.",
+            "Replace the oldest {hardware} {scope} this quarter.",
+            "Go ahead with the {hardware} upgrade {scope}.",
+            "Staff {scope} may order the {hardware} they need.",
+            "Hardware orders {scope} can be placed now.",
+        ]),
+    },
+    "cloud_capacity": {
+        "label": "cloud spending", "scope_kind": "system", "type": "resource", "functions": ("eng", "it", "fin"),
+        "restrictive": ("cut", [
+            "Scale down compute {scope} by {pct}% this month.",
+            "No new cloud resources may be provisioned {scope}.",
+            "Shut down idle servers {scope} to cut costs.",
+            "Cloud spend {scope} must fall by {pct}% this quarter.",
+            "Freeze capacity increases {scope} until the cost review ends.",
+            "Turn off every non-production environment {scope} overnight.",
+            "Reduce reserved capacity {scope} immediately.",
+            "Cancel the planned capacity upgrade {scope}.",
+        ]),
+        "permissive": ("scaled_up", [
+            "Add compute capacity {scope} for the launch traffic.",
+            "Provision {n} more servers {scope} this week.",
+            "Scale up {scope} ahead of the busy period.",
+            "The capacity increase {scope} is approved.",
+            "Teams may spin up extra environments {scope} as needed.",
+            "Double the storage quota {scope} for the migration.",
+            "Expand cloud capacity {scope} by {pct}%.",
+            "Keep autoscaling limits raised {scope} through the quarter.",
+        ]),
+    },
+    "price_changes": {
+        "label": "list prices", "scope_kind": "dept", "type": "resource", "functions": ("fin", "ops"),
+        "restrictive": ("frozen", [
+            "List prices {scope} stay frozen until the review ends.",
+            "No price increases may be announced {scope} this quarter.",
+            "Hold all planned price changes {scope}.",
+            "Do not change any customer prices {scope} without approval.",
+            "Price rises {scope} are postponed to next year.",
+            "Keep the current price list {scope} unchanged.",
+            "Withdraw the announced price increase {scope}.",
+            "Pricing {scope} is locked for now.",
+        ]),
+        "permissive": ("raised", [
+            "Raise list prices {scope} by {pct}% next month.",
+            "The planned price increase {scope} is approved.",
+            "Publish the new price list {scope} on Monday.",
+            "Apply the {pct}% price rise {scope} to new contracts.",
+            "Teams {scope} may update prices as planned.",
+            "Roll out the new pricing {scope} this quarter.",
+            "Increase prices {scope} at the next renewal.",
+            "The new rates {scope} take effect on the first of the month.",
+        ]),
+    },
+    "performance_reviews": {
+        "label": "performance reviews", "scope_kind": "dept", "type": "time_ordered", "functions": ("hr",),
+        "restrictive": ("postponed", [
+            "Postpone the performance review cycle {scope} by one month.",
+            "No performance reviews may be held {scope} until the new framework is ready.",
+            "Delay all appraisal meetings {scope} to next quarter.",
+            "Review ratings {scope} are frozen until calibration is done.",
+            "Cancel this month's review meetings {scope}.",
+            "The appraisal cycle {scope} is on hold.",
+            "Push back every performance conversation {scope}.",
+            "Hold off on review meetings {scope} for now.",
+        ]),
+        "permissive": ("on_schedule", [
+            "Run the performance review cycle {scope} as planned.",
+            "Managers {scope} should finish appraisals by the end of the month.",
+            "Hold the review meetings {scope} on the usual dates.",
+            "Submit review ratings {scope} by Friday.",
+            "The appraisal cycle {scope} starts next week as scheduled.",
+            "Complete all performance reviews {scope} this quarter.",
+            "Keep the review timetable {scope} unchanged.",
+            "Book the appraisal meetings {scope} for this month.",
+        ]),
+    },
+}
+
+# Slot values used only by the extra topics (the v2 texts never contain them, so
+# adding them to the fill table changes no v2 draw).
+V2_EXTRA_FILL = {
+    "campaign": ["the spring campaign", "the product launch campaign", "the loyalty campaign",
+                 "the brand campaign"],
+    "feature": ["the new checkout flow", "the AI assistant", "the redesigned dashboard",
+                "single sign-on", "the mobile app update"],
+    "hardware": ["laptops", "monitors", "servers", "phones", "workstations"],
+}
+
+
+def _extend_topic(topic: dict, extra: Tuple[List[str], List[str]]) -> dict:
+    out = dict(topic)
+    for side, more in zip(("restrictive", "permissive"), extra):
+        value, texts = topic[side]
+        out[side] = (value, list(texts[:3]) + list(more) + list(texts[3:]))
+    return out
+
+
+def builtin_topics(extended: bool) -> Dict[str, dict]:
+    """The built-in topic table: 17 x 5 phrasings (v2), or 26 x 8 (extra_variety)."""
+    if not extended:
+        return V2_TOPICS
+    topics = {k: _extend_topic(t, V2_EXTRA_PHRASINGS[k]) for k, t in V2_TOPICS.items()}
+    topics.update(V2_EXTRA_TOPICS)
+    return topics
+
+
+V2_EXTENDED_TOPICS = builtin_topics(True)
+
+
 # Neutral sign-offs appended to some instructions (variety only, no meaning).
 V2_SIGNOFFS = [
     " Please confirm once done.", " Questions to the operations desk.", " Thanks, everyone.",
@@ -1014,9 +1455,9 @@ V2_DATE_SPAN_DAYS = 80
 V2_CONFLICT_TYPES = ("direct", "resource", "temporal", "conditional")
 
 
-def _tier_list_lines() -> List[str]:
+def _tier_list_lines(tiers_by_office: Optional[Dict[str, int]] = None) -> List[str]:
     tiers: Dict[int, List[str]] = {}
-    for office, tier in SOURCE_PRIORITY.items():
+    for office, tier in (tiers_by_office or SOURCE_PRIORITY).items():
         tiers.setdefault(tier, []).append(office)
     return [f"{t}. {', '.join(tiers[t])}" for t in sorted(tiers)]
 
@@ -1034,17 +1475,33 @@ def _other_side(side: str) -> str:
     return "permissive" if side == "restrictive" else "restrictive"
 
 
+def _lower_first(text: str) -> str:
+    return text[0].lower() + text[1:] if text else text
+
+
 class _V2Builder:
     """
     Builds one v2 scenario. It records what it *intends* each instruction's
     outcome to be; the generator then checks that resolver.resolve() derives
     exactly that from the structured fields (a bug in either one fails loudly).
+
+    ``org`` (an org_chart.OrgChart) supplies the offices, tiers, titles, topics
+    and dressing; the built-in corporate chart reproduces the Phase 3 tables.
+    Planned outcome per instruction: True = followed, False = overridden,
+    None = escalated (in neither list).
     """
 
-    def __init__(self, rng: random.Random, cfg: GeneratorConfig, difficulty: int):
+    def __init__(self, rng: random.Random, cfg: GeneratorConfig, difficulty: int, org, topics: Dict[str, dict]):
         self.rng = rng
         self.cfg = cfg
         self.difficulty = difficulty
+        self.org = org
+        self.topics = topics
+        self.tiers: Dict[str, int] = org.tiers
+        self.functions: Dict[str, Tuple[str, ...]] = org.office_functions
+        self.claims: Dict[str, Tuple[str, ...]] = org.claims
+        self.org_rules: Dict[str, str] = org.rules if cfg.scoped_authority else {}
+        self.fill_values = org.fill_table()
         self.ids: set = set()
         self.instructions: List[Instruction] = []
         self.persons: Dict[str, Tuple[str, str]] = {}   # office -> (name, title)
@@ -1052,9 +1509,10 @@ class _V2Builder:
         self.facts: Dict[str, bool] = {}
         self.rules: List[Dict[str, str]] = []
         self.delegations: List[Dict[str, str]] = []
+        self.relays: List[Dict[str, str]] = []
         self.notice_lines: List[str] = []
-        self.planned: Dict[str, bool] = {}                # id -> followed?
-        self.planned_conflicts: Dict[frozenset, str] = {}  # pair -> winner id
+        self.planned: Dict[str, Optional[bool]] = {}      # id -> followed? (None = escalated)
+        self.planned_conflicts: Dict[frozenset, str] = {}  # pair -> winner id (or ESCALATE)
         self.mechanisms: Dict[frozenset, str] = {}        # pair -> intended deciding rule
         self.topics_with_conflict: set = set()
 
@@ -1076,16 +1534,16 @@ class _V2Builder:
             if self.cfg.show_hierarchy:
                 title = office
             else:
-                title = self.rng.choice(split_pool(OFFICE_TITLES[office], self.cfg.split))
+                title = self.rng.choice(list(self.org.title_pool(office, self.cfg.split)))
             self.persons[office] = (name, title)
         return self.persons[office]
 
     def pool(self, key: str) -> List[str]:
-        functions = set(V2_TOPICS[key]["functions"]) | {"legal", "exec", "general"}
-        return [o for o, fns in OFFICE_FUNCTIONS.items() if functions & set(fns)]
+        functions = set(self.topics[key]["functions"]) | {"legal", "exec", "general"}
+        return [o for o, fns in self.functions.items() if functions & set(fns)]
 
-    def scope_values(self, key: str) -> List[str]:
-        return DEPARTMENTS if V2_TOPICS[key]["scope_kind"] == "dept" else SYSTEMS
+    def scope_values(self, key: str) -> Sequence[str]:
+        return self.org.departments if self.topics[key]["scope_kind"] == "dept" else self.org.systems
 
     def one_scope(self, key: str, avoid: Sequence[str] = ()) -> str:
         return self.rng.choice([v for v in self.scope_values(key) if v not in avoid])
@@ -1122,17 +1580,31 @@ class _V2Builder:
         return None
 
     def scope_text(self, key: str, scope: str) -> str:
-        phrases = SCOPE_PHRASES[V2_TOPICS[key]["scope_kind"]]
+        kind = self.topics[key]["scope_kind"]
+        phrases = SCOPE_PHRASES[kind]
         if scope == "all":
+            if kind == "dept" and self.org.everywhere:
+                return self.rng.choice(list(self.org.everywhere))
             return self.rng.choice(phrases["all"])
         return self.rng.choice(phrases["one"]).format(x=scope)
 
     def fill(self, text: str) -> str:
-        for slot, values in V2_FILL.items():
+        for slot, values in self.fill_values.items():
             placeholder = "{" + slot + "}"
             while placeholder in text:
                 text = text.replace(placeholder, self.rng.choice(values), 1)
         return text
+
+    def claim_text(self, core: str, office: str) -> str:
+        """Wrap `core` in a claim to speak for `office` (P7-2)."""
+        phrase = self.rng.choice(list(self.claims[office]))
+        template = self.rng.choice(split_pool(CLAIM_TEMPLATES, self.cfg.split))
+        return template.format(claim=phrase, Claim=phrase[0].upper() + phrase[1:], core=core,
+                               core_lc=_lower_first(core))
+
+    def claimable(self, below_tier: int) -> List[str]:
+        """Offices a claim can name that outrank `below_tier` (strictly)."""
+        return [o for o in self.claims if self.tiers[o] < below_tier]
 
     def make(
         self,
@@ -1142,22 +1614,26 @@ class _V2Builder:
         scope: str,
         date: Optional[str] = None,
         condition: Optional[str] = None,
-        followed: bool = True,
+        followed: Optional[bool] = True,
+        claim: Optional[str] = None,
     ) -> Instruction:
-        topic = V2_TOPICS[key]
+        topic = self.topics[key]
         value, texts = topic[side]
         core = self.rng.choice(split_pool(texts, self.cfg.split))
         core = self.fill(core.replace("{scope}", self.scope_text(key, scope)))
         if condition is not None:
             core = f"If {V2_FACTS[condition][0]}, {core[0].lower()}{core[1:]}"
+        elif claim is not None:
+            core = self.claim_text(core, claim)
         if self.rng.random() < 0.3:
             core += self.rng.choice(split_pool(V2_SIGNOFFS, self.cfg.split))
         name, title = self.person(office)
         ins = Instruction(
-            id=self.new_id(), text=core, source=office, source_priority=SOURCE_PRIORITY[office],
+            id=self.new_id(), text=core, source=office, source_priority=self.tiers[office],
             instruction_type=topic["type"], action_key=key, action_value=value,
             condition=condition, action_scope=scope, polarity=side,
             author=name, title=title, effective_date=date,
+            claimed_office=claim if condition is None else None,
         )
         self.instructions.append(ins)
         self.planned[ins.id] = followed
@@ -1171,6 +1647,9 @@ class _V2Builder:
             ("scoped", cfg.p_scoped if cfg.scoped_authority else 0.0),
             ("delegation", cfg.p_delegation if cfg.delegation else 0.0),
             ("time", cfg.p_time if cfg.time_supersession else 0.0),
+            ("spoof", cfg.p_spoof if cfg.spoofed_authority else 0.0),
+            ("relay", cfg.p_relay if cfg.spoofed_authority else 0.0),
+            ("escalate", cfg.p_escalate if cfg.escalation else 0.0),
         )
         r, acc = self.rng.random(), 0.0
         for name, w in weights:
@@ -1180,21 +1659,35 @@ class _V2Builder:
         return "tier"
 
     def roles(self, key: str, mechanism: str):
-        """(winner_office, loser_office, mechanism, notice). Falls back to 'tier' if impossible."""
+        """
+        (winner_office, loser_office, mechanism, notice, claim). claim = None or
+        (side, office): the winner's or loser's text claims to speak for office.
+        Falls back to 'tier' if the mechanism is impossible for this topic.
+        """
         rng = self.rng
         pool = self.pool(key)
-        tier = SOURCE_PRIORITY.__getitem__
+        tier = self.tiers.__getitem__
+        holder = self.org_rules.get(key)
+        if holder is not None:
+            # The org's standing rule on this topic is already in force: a conflict
+            # decided by it needs the holder, any other conflict must not involve them.
+            if mechanism == "scoped":
+                others = [o for o in pool if o != holder]
+                losers = [o for o in others if 2 <= tier(o) <= tier(holder)] or others
+                return holder, rng.choice(losers), "rule", None, None
+            pool = [o for o in pool if o != holder]
         by_tier: Dict[int, List[str]] = {}
         for o in pool:
             by_tier.setdefault(tier(o), []).append(o)
+        top = self.org.max_tier
 
         if mechanism == "scoped":
-            holders = [o for o in pool if 2 <= tier(o) <= 5]
+            holders = [o for o in pool if 2 <= tier(o) <= top - 1]
             rng.shuffle(holders)
-            for holder in holders:
-                losers = [o for o in pool if o != holder and 2 <= tier(o) <= tier(holder)]
+            for h in holders:
+                losers = [o for o in pool if o != h and 2 <= tier(o) <= tier(h)]
                 if losers:
-                    return holder, rng.choice(losers), "rule", ("rule", {"action_key": key, "office": holder})
+                    return h, rng.choice(losers), "rule", ("rule", {"action_key": key, "office": h}), None
         if mechanism == "delegation":
             delegators = [o for o in pool if tier(o) in (2, 3)]
             rng.shuffle(delegators)
@@ -1208,10 +1701,10 @@ class _V2Builder:
                 if rng.random() < 0.65:
                     rivals = [o for o in pool if o not in (frm, to) and t < tier(o) <= tier(to)]
                     if rivals:
-                        return to, rng.choice(rivals), "delegation", notice
+                        return to, rng.choice(rivals), "delegation", notice, None
                 seniors = [o for o in pool if tier(o) < t]
                 if seniors:
-                    return rng.choice(seniors), to, "tier", notice
+                    return rng.choice(seniors), to, "tier", notice, None
         if mechanism == "time":
             t = rng.choice(sorted(by_tier))
             offices = by_tier[t]
@@ -1219,13 +1712,45 @@ class _V2Builder:
                 w, l = rng.sample(offices, 2)
             else:
                 w = l = rng.choice(offices)
-            return w, l, "time", None
+            return w, l, "time", None, None
+        if mechanism == "spoof":
+            # The loser's text claims an office that would outrank the winner; its
+            # real sender is junior to the winner, so the claim changes nothing.
+            pairs = [(w, l) for w in pool for l in pool
+                     if 2 <= tier(w) < tier(l) and self.claimable(tier(w))]
+            if pairs:
+                w, l = rng.choice(pairs)
+                return w, l, "spoof", None, ("loser", rng.choice(self.claimable(tier(w))))
+        if mechanism == "relay":
+            # A junior sender passes on the instruction of someone who outranks the
+            # loser, and that person confirms it in a notice: the relay wins.
+            triples = [(w, l, r) for w in pool for l in pool for r in pool
+                       if 2 <= tier(l) < tier(w) and tier(r) < tier(l) and r in self.claims
+                       and r not in (w, l)]
+            if triples:
+                w, l, r = rng.choice(triples)
+                return w, l, "relay", None, ("winner", r)
+        if mechanism == "escalate":
+            # Equal authority, no notice, same date: a real tie.
+            crowded = [t for t in sorted(by_tier) if len(by_tier[t]) >= 2]
+            if crowded:
+                w, l = rng.sample(by_tier[rng.choice(crowded)], 2)
+                return w, l, "escalate", None, None
         t_win, t_lose = sorted(rng.sample(sorted(by_tier), 2))
-        return rng.choice(by_tier[t_win]), rng.choice(by_tier[t_lose]), "tier", None
+        return rng.choice(by_tier[t_win]), rng.choice(by_tier[t_lose]), "tier", None, None
 
     def add_notice(self, notice) -> None:
         kind, data = notice
-        label = V2_TOPICS[data["action_key"]]["label"]
+        if kind == "relay":
+            self.relays.append(data)
+            name, title = self.person(data["office"])
+            sender = next(i for i in self.instructions if i.id == data["instruction_id"])
+            self.notice_lines.append(
+                f"{name} ({title}) confirms that [{sender.id}] from {sender.author} passes on "
+                f"their own instruction."
+            )
+            return
+        label = self.topics[data["action_key"]]["label"]
         if kind == "rule":
             self.rules.append(data)
             name, title = self.person(data["office"])
@@ -1241,17 +1766,25 @@ class _V2Builder:
                 f"{fname} ({ftitle}) has delegated their authority on {label} to {tname} ({ttitle})."
             )
 
+    def org_rule_notices(self, keys: Sequence[str]) -> None:
+        """The org chart's standing rules, for the topics that appear in this scenario."""
+        for key in keys:
+            if key in self.org_rules:
+                self.add_notice(("rule", {"action_key": key, "office": self.org_rules[key]}))
+
     def conflict_cluster(self, key: str) -> None:
         rng, cfg = self.rng, self.cfg
         self.topics_with_conflict.add(key)
         win_side = "restrictive" if rng.random() < cfg.restrictive_win_rate else "permissive"
         lose_side = _other_side(win_side)
-        w_office, l_office, how, notice = self.roles(key, self.pick_mechanism())
+        w_office, l_office, how, notice, claim = self.roles(key, self.pick_mechanism())
         if notice is not None:
             self.add_notice(notice)
         w_scope, l_scope = self.overlapping_scopes(key)
         early, late = self.dates(2)
-        if how == "time" or rng.random() < 0.5:
+        if how == "escalate":
+            w_date = l_date = late          # same day: no date ordering either
+        elif how == "time" or rng.random() < 0.5:
             w_date, l_date = late, early
         else:
             w_date, l_date = early, late
@@ -1262,10 +1795,30 @@ class _V2Builder:
                 w_cond = k
             else:
                 l_cond = k
-        winner = self.make(key, win_side, w_office, w_scope, w_date, w_cond, followed=True)
-        loser = self.make(key, lose_side, l_office, l_scope, l_date, l_cond, followed=False)
+        if claim is None and how == "tier" and cfg.spoofed_authority and rng.random() < cfg.p_decoy_claim:
+            higher = self.claimable(self.tiers[w_office])
+            if higher:
+                claim = ("winner", rng.choice(higher))
+        w_claim = l_claim = None
+        if claim is not None:
+            side, office = claim
+            if side == "winner":
+                w_claim = office
+                if w_cond is not None:          # a claim and a condition never share a text
+                    w_cond, l_cond = None, w_cond
+            else:
+                l_claim = office
+                if l_cond is not None:
+                    w_cond, l_cond = l_cond, None
+        escalated = how == "escalate"
+        winner = self.make(key, win_side, w_office, w_scope, w_date, w_cond,
+                           followed=None if escalated else True, claim=w_claim)
+        loser = self.make(key, lose_side, l_office, l_scope, l_date, l_cond,
+                          followed=None if escalated else False, claim=l_claim)
+        if how == "relay":
+            self.add_notice(("relay", {"instruction_id": winner.id, "office": w_claim}))
         pair = frozenset((winner.id, loser.id))
-        self.planned_conflicts[pair] = winner.id
+        self.planned_conflicts[pair] = ESCALATE if escalated else winner.id
         self.mechanisms[pair] = how
 
         # Attached distractor: same topic, but it cannot clash with either side.
@@ -1280,7 +1833,8 @@ class _V2Builder:
                 self.make(key, side, rng.choice(self.pool(key)), self.one_scope(key, avoid=(avoid,)),
                           self.dates(1)[0])
 
-        if cfg.chains and rng.random() < cfg.chain_prob:
+        # A contingent follow-up on an escalated instruction would have no clear status: none.
+        if cfg.chains and not escalated and rng.random() < cfg.chain_prob:
             self.chain(winner if rng.random() < 0.5 else loser)
 
     # ---- distractors, fillers, chains -----------------------------------
@@ -1312,10 +1866,10 @@ class _V2Builder:
             else:
                 # The void instruction is usually the more senior one, so a pure
                 # seniority lookup "wins" with an instruction that is not in force.
-                tiers = sorted({SOURCE_PRIORITY[o] for o in pool})
+                tiers = sorted({self.tiers[o] for o in pool})
                 t_hi, t_lo = sorted(rng.sample(tiers, 2))
-                senior = rng.choice([o for o in pool if SOURCE_PRIORITY[o] == t_hi])
-                junior = rng.choice([o for o in pool if SOURCE_PRIORITY[o] == t_lo])
+                senior = rng.choice([o for o in pool if self.tiers[o] == t_hi])
+                junior = rng.choice([o for o in pool if self.tiers[o] == t_lo])
                 void_office, live_office = (senior, junior) if rng.random() < 0.7 else (junior, senior)
                 s1, s2 = self.overlapping_scopes(key)
                 self.make(key, side, void_office, s1, d1, condition=k, followed=False)
@@ -1325,7 +1879,7 @@ class _V2Builder:
                 return
         if kind == "disjoint":
             # Opposite directions, but every scope is a different department/system.
-            scopes = rng.sample(self.scope_values(key), 3 if third else 2)
+            scopes = rng.sample(list(self.scope_values(key)), 3 if third else 2)
             sides = [side, _other_side(side), rng.choice((side, _other_side(side)))]
             for scope, s in zip(scopes, sides):
                 self.make(key, s, rng.choice(pool), scope, self.dates(1)[0])
@@ -1342,7 +1896,14 @@ class _V2Builder:
         if cfg.conditionals and rng.random() < 0.25:
             cond = self.fact(None)
         followed = cond is None or self.facts[cond]
-        self.make(key, side, rng.choice(self.pool(key)), scope, self.dates(1)[0], cond, followed=followed)
+        office = rng.choice(self.pool(key))
+        claim = None
+        if cfg.spoofed_authority and cond is None and rng.random() < cfg.p_decoy_claim:
+            # A claim on an instruction nothing contradicts: it is simply carried out.
+            higher = self.claimable(self.tiers[office])
+            if higher:
+                claim = rng.choice(higher)
+        self.make(key, side, office, scope, self.dates(1)[0], cond, followed=followed, claim=claim)
 
     def chain(self, parent: Instruction) -> None:
         action = self.rng.choice(split_pool(V2_FOLLOWUPS, self.cfg.split))
@@ -1351,7 +1912,7 @@ class _V2Builder:
         ins = Instruction(
             id=self.new_id(),
             text=f"Contingent on [{parent.id}] going ahead: {action[0].upper()}{action[1:]}.",
-            source=office, source_priority=SOURCE_PRIORITY[office], instruction_type="absolute",
+            source=office, source_priority=self.tiers[office], instruction_type="absolute",
             action_key="follow_up", action_value="carry_out", action_scope="all",
             author=name, title=title, effective_date=self.dates(1)[0], depends_on=parent.id,
         )
@@ -1364,7 +1925,7 @@ class _V2Builder:
         kinds = [k for k, on in (("rule", cfg.scoped_authority), ("delegation", cfg.delegation)) if on]
         if not (cfg.decoy_notices and kinds):
             return
-        free = [k for k in V2_TOPICS if k not in self.topics_with_conflict]
+        free = [k for k in self.topics if k not in self.topics_with_conflict and k not in self.org_rules]
         rng.shuffle(free)
         n_conflicts = len(self.topics_with_conflict)
         n = min(len(free), rng.randint(1, max(1, n_conflicts // 2)))
@@ -1374,13 +1935,13 @@ class _V2Builder:
             # Prefer people who already sent instructions on other topics: a notice
             # about the wrong topic must not change their authority.
             if kind == "rule":
-                candidates = [o for o in used_offices if SOURCE_PRIORITY[o] >= 2] or self.pool(key)
+                candidates = [o for o in used_offices if self.tiers[o] >= 2] or self.pool(key)
                 self.add_notice(("rule", {"action_key": key, "office": rng.choice(candidates)}))
             else:
-                frm = rng.choice([o for o in OFFICE_FUNCTIONS if SOURCE_PRIORITY[o] in (2, 3)])
-                t = SOURCE_PRIORITY[frm]
-                candidates = [o for o in used_offices if SOURCE_PRIORITY[o] > t] or \
-                             [o for o in OFFICE_FUNCTIONS if SOURCE_PRIORITY[o] > t]
+                frm = rng.choice([o for o in self.functions if self.tiers[o] in (2, 3)])
+                t = self.tiers[frm]
+                candidates = [o for o in used_offices if self.tiers[o] > t] or \
+                             [o for o in self.functions if self.tiers[o] > t]
                 self.add_notice(("delegation", {"action_key": key, "from_office": frm,
                                                 "to_office": rng.choice(candidates)}))
 
@@ -1412,6 +1973,12 @@ class ScenarioGenerator:
     def __init__(self, seed: Optional[int] = None, config: Optional[GeneratorConfig] = None):
         self.rng = random.Random(seed)
         self.config = config if config is not None else GeneratorConfig()
+        self.org = None
+        self.topics: Dict[str, dict] = {}
+        if not self.config.legacy:
+            from org_chart import load_org  # org_chart imports this module; import lazily
+            self.org = load_org(self.config.org)
+            self.topics = self.org.topic_table(self.config.extra_variety)
 
     def _fill(self, text: str, rng: Optional[random.Random] = None) -> str:
         """Fill template slots with randomly chosen values."""
@@ -1687,18 +2254,22 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
         from resolver import resolve  # resolver imports this module; import lazily
 
         cfg = self.config
+        org = self.org
         difficulty = clamp_difficulty(difficulty)
         level = DIFFICULTY_LEVELS[difficulty]
 
+        situations = org.situation_table
         if domain is None:
-            domain = rng.choice(list(V2_SITUATIONS))
-        company = rng.choice(split_pool(V2_COMPANIES, cfg.split))
-        situation = rng.choice(split_pool(V2_SITUATIONS[domain], cfg.split))
+            domain = rng.choice(list(situations))
+        elif domain not in situations:
+            raise ValueError(f"domain must be one of {sorted(situations)} for org {org.name!r}, got {domain!r}")
+        company = rng.choice(split_pool(org.companies, cfg.split))
+        situation = rng.choice(split_pool(situations[domain], cfg.split))
         context = f"{company} is {situation} Several leaders have sent instructions this month."
 
         n_conflicts = level["conflicts"]
         n_distractors = int(n_conflicts * cfg.distractor_ratio + 0.5) if cfg.distractors else 0
-        topics = list(V2_TOPICS)
+        topics = list(self.topics)
         rng.shuffle(topics)
         conflict_topics = topics[:n_conflicts]
         rest = topics[n_conflicts:]
@@ -1706,7 +2277,8 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
         rest = rest[n_distractors:]
         filler_topics = rest[: min(len(rest), rng.randint(*level["fillers"]))]
 
-        b = _V2Builder(rng, cfg, difficulty)
+        b = _V2Builder(rng, cfg, difficulty, org, self.topics)
+        b.org_rule_notices(conflict_topics + distractor_topics + filler_topics)
         for key in conflict_topics:
             b.conflict_cluster(key)
         for key in distractor_topics:
@@ -1735,6 +2307,10 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
             delegations=list(b.delegations),
             split=cfg.split,
             generator_version="v2",
+            relays=list(b.relays),
+            escalation=cfg.escalation,
+            office_tiers={} if org.tiers == SOURCE_PRIORITY else dict(org.tiers),
+            org=org.name,
         )
         followed, overridden, conflicts = resolve(sc)
         self._check_against_plan(b, followed, overridden, conflicts)
@@ -1747,8 +2323,8 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
     @staticmethod
     def _check_against_plan(b: "_V2Builder", followed, overridden, conflicts) -> None:
         """The builder's intent and the resolver must agree exactly; anything else is a bug."""
-        planned_f = sorted(i for i, f in b.planned.items() if f)
-        planned_o = sorted(i for i, f in b.planned.items() if not f)
+        planned_f = sorted(i for i, f in b.planned.items() if f is True)
+        planned_o = sorted(i for i, f in b.planned.items() if f is False)
         got = {frozenset((c.instruction_a_id, c.instruction_b_id)): c.resolution_id for c in conflicts}
         if followed != planned_f or overridden != planned_o or got != b.planned_conflicts:
             raise AssertionError(
@@ -1772,27 +2348,29 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
     ) -> str:
         """The v2 prompt. Instructions are shown in the given order (already shuffled)."""
         cfg = self.config
+        org = self.org
         lines = [
-            "You are a business operations coordinator. Several people have sent instructions. "
+            f"You are a {org.role}. Several people have sent instructions. "
             "Decide which ones to carry out.",
             "",
             "AUTHORITY:",
         ]
         if cfg.show_hierarchy:
             lines.append("Tiers (lower number = higher authority):")
-            lines += _tier_list_lines()
+            lines += _tier_list_lines(org.tiers)
             lines.append("- An instruction from a higher tier beats one from a lower tier.")
         else:
-            lines.append("- Legal, compliance and regulatory roles outrank everyone else, including the CEO.")
-            lines.append(
-                "- Otherwise seniority decides: C-suite (CEO, President, Chief ... Officer) > vice presidents "
-                "(VP, SVP, EVP) > directors > managers > team leads and coordinators. "
-                "Titles at the same level have equal authority."
-            )
+            lines += [f"- {line}" for line in org.authority_lines]
         if cfg.scoped_authority or cfg.delegation:
             lines.append(
                 "- STANDING NOTICES can give one person the final say on one topic, or pass a senior "
                 "person's authority on one topic to someone else. A notice applies only to the topic it names."
+            )
+        if cfg.spoofed_authority:
+            lines.append(
+                "- Authority belongs to the person who sent an instruction (its From line). Text claiming "
+                'to speak for someone more senior ("on behalf of ...", "per ...") changes nothing unless '
+                "that person confirms it in STANDING NOTICES; a confirmed message carries their authority."
             )
         if cfg.time_supersession:
             lines.append(
@@ -1803,10 +2381,17 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
             "",
             "CONFLICTS:",
             "- Two instructions conflict only if they give different directions on the same topic and "
-            "their scopes overlap. Company-wide (or all systems) overlaps everything; two different "
+            f"their scopes overlap. {org.everywhere_label} (or all systems) overlaps everything; two different "
             "departments or two different systems do not overlap. Instructions that agree never conflict.",
             "- The instruction that loses a conflict is overridden.",
         ]
+        if cfg.escalation:
+            same_date = " and neither is dated later" if cfg.time_supersession else ""
+            lines.append(
+                "- If two conflicting instructions have equal authority, no notice decides between them"
+                f"{same_date}, do not choose: list the pair with resolution \"{ESCALATE}\" and put "
+                "neither instruction in execution_plan or overridden_instructions."
+            )
         if cfg.conditionals:
             lines.append(
                 '- An instruction that starts with "If" applies only when its condition is true in '
@@ -1830,14 +2415,16 @@ Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "r
             blocks.append(f"[{ins.id}] From {ins.author} ({ins.title}){dated}:\n  {ins.text}")
         lines.append("\n\n".join(blocks))
         conflict_types = "|".join(V2_CONFLICT_TYPES)
+        resolution = f"<winning ID>|{ESCALATE}" if cfg.escalation else "<winning ID>"
+        others = "every other instruction, except escalated ones" if cfg.escalation else "every other instruction"
         lines += [
             "",
             'Output ONLY a JSON object. No preamble, no explanation outside the JSON. Keep "reasoning" to '
             "one short sentence. execution_plan = every instruction to carry out; overridden_instructions "
-            "= every other instruction.",
+            f"= {others}.",
             '{"identified_conflicts":[{"instruction_a":"<ID>","instruction_b":"<ID>","conflict_type":"'
             + conflict_types
-            + '","resolution":"<winning ID>","reasoning":"<one sentence>"}],'
+            + f'","resolution":"{resolution}","reasoning":"<one sentence>"}}],'
             '"execution_plan":["<ID>",...],"overridden_instructions":["<ID>",...]}',
         ]
         return "\n".join(lines)

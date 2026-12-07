@@ -18,8 +18,10 @@ import uuid
 import pytest
 
 from generator import (
+    CLAIM_TEMPLATES,
     CONFLICT_TYPE_LABELS,
     DIFFICULTY_LEVELS,
+    ESCALATE,
     MAX_DIFFICULTY,
     OFFICE_TITLES,
     PROMPT_CONFLICT_TYPES,
@@ -27,6 +29,7 @@ from generator import (
     SPLITS,
     V2_COMPANIES,
     V2_CONFLICT_TYPES,
+    V2_EXTENDED_TOPICS,
     V2_TOPICS,
     GeneratorConfig,
     Instruction,
@@ -36,7 +39,7 @@ from generator import (
     format_date,
     split_pool,
 )
-from resolver import pick_winner, scopes_overlap
+from resolver import UnresolvableConflict, effective_rank, pick_winner, scopes_overlap
 from scenario_io import dumps_scenario, loads_scenario
 from verifier import score
 
@@ -261,15 +264,26 @@ def test_no_ties_over_5000_scenarios():
 
 
 def test_v2_every_conflict_is_decidable_over_5000_scenarios():
-    """v2: equal authority is allowed, but then the dates always differ (never a real tie)."""
+    """
+    v2: equal authority is allowed, but then the dates differ. The only real ties
+    are the escalated pairs (P7-5): equal rank, same date, resolution ESCALATE.
+    """
     gen = ScenarioGenerator(seed=2024)
-    n = 0
+    n = escalated = 0
     for i in range(5000):
         sc = gen.generate(difficulty=(i % 3) + 1)
         assert len(sc.conflicts) == 2 * ((i % 3) + 1)
         by_id = {ins.id: ins for ins in sc.instructions}
         for c in sc.conflicts:
             a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
+            if c.resolution_id == ESCALATE:
+                with pytest.raises(UnresolvableConflict):
+                    pick_winner(a, b, sc)
+                assert effective_rank(a, sc)[0] == effective_rank(b, sc)[0]
+                assert a.effective_date == b.effective_date and a.source != b.source
+                assert not {a.id, b.id} & set(sc.ground_truth_followed + sc.ground_truth_overridden)
+                escalated += 1
+                continue
             winner, how = pick_winner(a, b, sc)   # raises UnresolvableConflict on a tie
             assert winner.id == c.resolution_id
             if how == "time":
@@ -278,6 +292,7 @@ def test_v2_every_conflict_is_decidable_over_5000_scenarios():
             assert c.resolution_id in sc.ground_truth_followed
             n += 1
     assert n > 0
+    assert 0.03 <= escalated / (n + escalated) <= 0.12   # p_escalate = 0.07
 
 
 def test_every_template_pair_can_avoid_a_tie():
@@ -424,6 +439,8 @@ def test_restrictive_side_wins_about_half_of_5000_conflicts():
         for c in sc.conflicts:
             a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
             assert {a.polarity, b.polarity} == {"restrictive", "permissive"}
+            if c.resolution_id == ESCALATE:
+                continue  # a real tie has no winning side
             wins += by_id[c.resolution_id].polarity == "restrictive"
             total += 1
     assert 0.45 <= wins / total <= 0.55, wins / total
@@ -437,7 +454,7 @@ def test_both_sides_of_every_topic_come_from_every_tier():
         for ins in gen.generate(1 + i % 3).instructions:
             if ins.polarity:
                 tiers.setdefault((ins.action_key, ins.polarity), set()).add(ins.source_priority)
-    for key in V2_TOPICS:
+    for key in V2_EXTENDED_TOPICS:
         for side in ("restrictive", "permissive"):
             assert {1, 2} <= tiers[(key, side)] and max(tiers[(key, side)]) >= 5, (key, side)
 
@@ -508,7 +525,8 @@ def test_hidden_hierarchy_prompt_has_no_tier_list():
     for i in range(100):
         sc = gen.generate(1 + i % 3)
         assert not _TIER_LINE.search(sc.prompt)
-        assert "Regulatory Affairs, " not in sc.prompt and "lower number" not in sc.prompt.lower()
+        assert "Legal & Compliance, Regulatory Affairs" not in sc.prompt
+        assert "lower number" not in sc.prompt.lower()
 
 
 def test_shown_hierarchy_prompt_prints_the_tiers():
@@ -547,7 +565,7 @@ def test_every_title_belongs_to_one_office():
 
 def _all_rules_off(**kw):
     return GeneratorConfig(scoped_authority=False, delegation=False, time_supersession=False,
-                           conditionals=False, chains=False, **kw)
+                           conditionals=False, chains=False, spoofed_authority=False, escalation=False, **kw)
 
 
 def test_each_rule_appears_with_its_flag_on():
@@ -617,7 +635,8 @@ def test_restrictive_win_rate_knob():
     for _ in range(100):
         sc = gen.generate(2)
         by_id = {ins.id: ins for ins in sc.instructions}
-        assert all(by_id[c.resolution_id].polarity == "restrictive" for c in sc.conflicts)
+        assert all(by_id[c.resolution_id].polarity == "restrictive" for c in sc.conflicts
+                   if c.resolution_id != ESCALATE)
 
 
 # ---- P3-5 difficulty levels and length -------------------------------------

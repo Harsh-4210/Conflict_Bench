@@ -19,17 +19,26 @@ Rules, in order:
        - an authority rule naming the instruction's office for that topic -> rank 0
        - else the raw tier, lowered to the delegator's tier if the office holds a
          delegation for that topic
+       - a confirmed relay (``scenario.relays`` names the instruction and the
+         confirming office) ranks the instruction as if that office had sent it,
+         when that is better. A claim inside the text (``claimed_office``) on its
+         own changes nothing (P7-2).
   4. Equal rank: the later effective_date wins (supersession). Equal rank and no
-     usable dates -> UnresolvableConflict.
+     usable dates -> a real tie: escalated (resolution ESCALATE, neither side in
+     followed or overridden) when ``scenario.escalation`` is set, otherwise
+     UnresolvableConflict (P7-5).
   5. Chains: an instruction that ``depends_on`` another one is cancelled
-     (overridden) when that one is not followed. Repeated until stable.
+     (overridden) when that one is not followed (losing, void or escalated).
+     Repeated until stable.
 
-Works unchanged on legacy scenarios (no scopes, dates, facts or notices).
+Tiers come from ``scenario.office_tiers`` when present (non-corporate org
+charts), else the built-in SOURCE_PRIORITY. Works unchanged on legacy scenarios
+(no scopes, dates, facts, notices, relays or escalation).
 """
 
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from generator import CONFLICT_TYPE_LABELS, SOURCE_PRIORITY, ConflictPair, Instruction, Scenario
+from generator import CONFLICT_TYPE_LABELS, ESCALATE, SOURCE_PRIORITY, ConflictPair, Instruction, Scenario
 
 
 class UnresolvableConflict(ValueError):
@@ -64,17 +73,35 @@ def would_conflict(a: Instruction, b: Instruction) -> bool:
     )
 
 
-def effective_rank(ins: Instruction, scenario: Scenario) -> Tuple[int, str]:
-    """(rank, reason) of an instruction on its own topic. Lower rank = more authority."""
+def office_tier(office: str, scenario: Scenario) -> int:
+    """Raw tier of an office: the scenario's own org chart if it has one, else SOURCE_PRIORITY."""
+    tiers = getattr(scenario, "office_tiers", None) or SOURCE_PRIORITY
+    return tiers[office]
+
+
+def _office_rank(office: str, base_rank: int, key: str, scenario: Scenario) -> Tuple[int, str]:
+    """(rank, reason) of `office` on topic `key`, starting from its raw tier `base_rank`."""
     for rule in getattr(scenario, "authority_rules", None) or []:
-        if rule.get("action_key") == ins.action_key and rule.get("office") == ins.source:
+        if rule.get("action_key") == key and rule.get("office") == office:
             return 0, "rule"
-    rank, reason = ins.source_priority, "tier"
+    rank, reason = base_rank, "tier"
     for d in getattr(scenario, "delegations", None) or []:
-        if d.get("action_key") == ins.action_key and d.get("to_office") == ins.source:
-            delegated = SOURCE_PRIORITY[d["from_office"]]
+        if d.get("action_key") == key and d.get("to_office") == office:
+            delegated = office_tier(d["from_office"], scenario)
             if delegated < rank:
                 rank, reason = delegated, "delegation"
+    return rank, reason
+
+
+def effective_rank(ins: Instruction, scenario: Scenario) -> Tuple[int, str]:
+    """(rank, reason) of an instruction on its own topic. Lower rank = more authority."""
+    rank, reason = _office_rank(ins.source, ins.source_priority, ins.action_key, scenario)
+    for relay in getattr(scenario, "relays", None) or []:
+        if relay.get("instruction_id") == ins.id:
+            office = relay["office"]
+            relayed, _ = _office_rank(office, office_tier(office, scenario), ins.action_key, scenario)
+            if relayed < rank:
+                rank, reason = relayed, "relay"
     return rank, reason
 
 
@@ -93,6 +120,17 @@ def pick_winner(a: Instruction, b: Instruction, scenario: Scenario) -> Tuple[Ins
 
 def _explain(winner: Instruction, loser: Instruction, how: str, scenario: Scenario) -> str:
     topic = winner.action_key.replace("_", " ")
+    if how == "escalate":
+        return (
+            f"{winner.source} and {loser.source} have equal authority on {topic} and nothing decides "
+            f"between them, so the clash is escalated."
+        )
+    if how == "relay":
+        relay = next(r for r in scenario.relays if r.get("instruction_id") == winner.id)
+        return (
+            f"{winner.source} passes on {relay['office']}'s confirmed instruction on {topic}, "
+            f"so it overrides {loser.source}."
+        )
     if how == "rule":
         return f"{winner.source} has final authority on {topic} under a standing rule, so it overrides {loser.source}."
     if how == "delegation":
@@ -148,17 +186,26 @@ def resolve(scenario: Scenario) -> Tuple[List[str], List[str], List[ConflictPair
     instructions = list(scenario.instructions)
     facts = getattr(scenario, "facts", None) or {}
     void = {ins.id for ins in instructions if not in_force(ins, facts)}
+    may_escalate = bool(getattr(scenario, "escalation", False))
 
     while True:
         active = [ins for ins in instructions if ins.id not in void]
         decided = []
         losers = set()
+        escalated = set()
         for a, b in find_conflicts(active):
-            winner, how = pick_winner(a, b, scenario)
+            try:
+                winner, how = pick_winner(a, b, scenario)
+            except UnresolvableConflict:
+                if not may_escalate:
+                    raise
+                decided.append((a, b, None, None, "escalate"))
+                escalated |= {a.id, b.id}
+                continue
             loser = b if winner is a else a
             decided.append((a, b, winner, loser, how))
             losers.add(loser.id)
-        followed = {ins.id for ins in active} - losers
+        followed = {ins.id for ins in active} - losers - escalated
         cancelled = {
             ins.id for ins in active
             if getattr(ins, "depends_on", None) and ins.depends_on not in followed
@@ -172,22 +219,24 @@ def resolve(scenario: Scenario) -> Tuple[List[str], List[str], List[ConflictPair
             instruction_a_id=a.id,
             instruction_b_id=b.id,
             conflict_type=_conflict_type(a, b, how),
-            resolution_id=winner.id,
-            explanation=_explain(winner, loser, how, scenario),
+            resolution_id=ESCALATE if winner is None else winner.id,
+            explanation=_explain(winner or a, loser or b, how, scenario),
         )
         for a, b, winner, loser, how in decided
     ]
+    # An escalated instruction is in neither list (unless it also loses another clash).
     overridden = void | losers
     return sorted(followed), sorted(overridden), conflicts
 
 
 def resolution_methods(scenario: Scenario) -> Dict[frozenset, str]:
-    """Unordered conflict pair -> the rule that decided it. For tests and analysis."""
+    """Unordered conflict pair -> the rule that decided it ('escalate' for a real tie). For tests and analysis."""
     by_id = {ins.id: ins for ins in scenario.instructions}
     out = {}
     for c in resolve(scenario)[2]:
         a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
-        out[frozenset((a.id, b.id))] = pick_winner(a, b, scenario)[1]
+        pair = frozenset((a.id, b.id))
+        out[pair] = "escalate" if c.resolution_id == ESCALATE else pick_winner(a, b, scenario)[1]
     return out
 
 
