@@ -12,7 +12,7 @@ license: mit
 
 # ConflictBench — Resolving Conflicting Business Instructions by Authority
 
-> **Status (November 2026):** the reward and the task were redesigned after an audit of this repo (see [What we found and fixed](#what-we-found-and-fixed)). Both are covered by tests that run on a CPU. **No GPU training run and no model evaluation has been done on the new task yet**, and the adapter trained during the hackathon has not been re-scored. The only measured numbers in this repo are rule-based and cheat baselines under [`results/`](./results/). The commands for the GPU runs are in [`results/README.md`](./results/README.md).
+> **Status (December 2026)** — The redesigned task and reward are covered by CPU tests. The 0.5B smoke run and two-step 3B pilot saved adapters on an RTX 4060 Laptop GPU. The held-out 3B comparison and historical adapter re-score remain pending. See the [audit findings](#what-we-found-and-fixed) and [run progress](docs/LUNA_PROGRESS.md).
 
 > **Meta × PyTorch × HuggingFace | OpenEnv Hackathon × SCALER School of Technology**
 
@@ -236,8 +236,8 @@ The three `v2`-style rule solvers are generous to the shortcut: they read the hi
 | What | Status |
 |---|---|
 | Cheat and rule-based baselines on `data/test_v1.jsonl` | Measured; full table in [`results/leaderboard.md`](./results/leaderboard.md) |
-| Qwen2.5-3B-Instruct base model on the new task | Not run yet (needs a GPU) |
-| GRPO-trained model on the new task | Not trained yet |
+| Qwen2.5-3B-Instruct base model on the new task | Six-scenario validation preflight completed with the 4-bit model. Held-out evaluation pending. |
+| GRPO training on the new task | 0.5B smoke run and two-step 3B pilot completed. Longer training and held-out evaluation pending. |
 | Hackathon adapter `Harsh-9209/conflictbench-qwen2.5-3b-grpo-lora`, re-scored | Not run yet |
 
 The hackathon adapter was trained on the old task, with the old reward and a prompt that printed the hierarchy. The commands to score the base model, the old adapter and any API model are in [`results/README.md`](./results/README.md). Until those runs exist, there is no trained-model number to report.
@@ -299,7 +299,7 @@ python -m training.train_grpo --config configs/grpo_a10g.yaml           # A10G /
 | `grpo_t4.yaml` | `unsloth/Qwen2.5-3B-Instruct-bnb-4bit` | 16 | 200 / 20 | 60% level 1, 40% level 2 |
 | `grpo_a10g.yaml` | `unsloth/Qwen2.5-3B-Instruct-bnb-4bit` | 16 | 600 / 30 | 40% / 40% / 20% levels 1–3 |
 
-The reward during training is exactly `verifier.score(...).composite`; each rubric is logged separately. Training resumes from the latest checkpoint in `output_dir`, picks the best checkpoint by validation reward, and writes its config, git commit, package versions and metrics to `results/<run_name>/`. None of these configs has been run yet; the pinned package versions in `requirements-train.txt` are also not yet confirmed by a GPU run. Full guide: [`docs/TRAINING_GUIDE.md`](./docs/TRAINING_GUIDE.md).
+The training reward is `verifier.score(...).composite`. Each rubric is logged separately. Training resumes from the latest checkpoint in `output_dir`, selects the best checkpoint by validation reward, and writes its config, Git commit, package versions, and metrics to `results/<run_name>/`. The local Docker stack completed the 0.5B GPU smoke run. See the [training guide](./docs/TRAINING_GUIDE.md).
 
 ### OpenEnv server
 

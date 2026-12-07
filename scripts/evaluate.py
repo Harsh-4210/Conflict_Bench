@@ -16,10 +16,12 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import random
 import statistics
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -28,8 +30,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from generator import GeneratorConfig, Scenario, ScenarioGenerator
-from scenario_io import load_scenarios, save_scenarios
+from scenario_io import dumps_scenario, load_scenarios, save_scenarios
 from verifier import score
+from scripts.provenance import evaluation_provenance, selection_sha256
 
 RUBRICS = ("correct_final_state", "no_contradictions", "conflict_identification",
            "efficiency", "format_compliance")
@@ -107,14 +110,22 @@ def generate_dataset(n: int, seed: int, out_dir: Path, split: str = "test") -> P
     for d, count in zip((1, 2, 3), (n // 3 + (1 if i < n % 3 else 0) for i in range(3))):
         scenarios.extend(gen.generate(difficulty=d) for _ in range(count))
     data_dir = Path(out_dir) / "data"
-    tmp = data_dir / f"_tmp_n{n}_seed{seed}.jsonl"
-    save_scenarios(tmp, scenarios)
-    final = data_dir / f"gen_{split}_n{n}_seed{seed}_{sha256_file(tmp)[:8]}.jsonl"
-    if final.exists():
-        tmp.unlink()
-    else:
-        tmp.replace(final)
-    return final
+    data_dir.mkdir(parents=True, exist_ok=True)
+    descriptor, filename = tempfile.mkstemp(prefix="_generating_", suffix=".jsonl", dir=data_dir)
+    os.close(descriptor)
+    tmp = Path(filename)
+    try:
+        save_scenarios(tmp, scenarios)
+        digest = sha256_file(tmp)
+        final = data_dir / f"gen_{split}_n{n}_seed{seed}_{digest[:8]}.jsonl"
+        if final.exists():
+            if sha256_file(final) != digest:
+                raise ValueError("Generated dataset filename collision; preserve existing data")
+        else:
+            tmp.replace(final)
+        return final
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -162,41 +173,95 @@ def summarise(rows: List[dict], skipped: int, n_samples: int) -> dict:
 
 
 def run_evaluation(backend, scenarios: List[Scenario], run_name: str, out_dir: Path,
-                   data_path: Path, progress: bool = False) -> dict:
-    run_dir = Path(out_dir) / run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    rows: List[dict] = []
-    skipped = 0
-    for i, sc in enumerate(scenarios):
-        completions = backend.complete(sc)
-        if completions is None:
-            skipped += 1
-            continue
-        for k, text in enumerate(completions):
-            rows.append({"scenario_id": sc.scenario_id, "difficulty": sc.difficulty,
-                         "sample": k, "completion": text, "score": score(text, sc).to_dict()})
-        if progress and (i + 1) % 25 == 0:
-            print(f"  {i + 1}/{len(scenarios)}", file=sys.stderr, flush=True)
+                   data_path: Path, progress: bool = False, n_scenarios_in_data: Optional[int] = None,
+                   resume: bool = False) -> dict:
+    """Evaluate durably; explicit compatible resumes never repeat committed scenarios."""
+    from scripts.evaluation_journal import EvaluationJournal, atomic_write
 
-    with (run_dir / "completions.jsonl").open("w", encoding="utf-8", newline="\n") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-
+    if (not run_name or run_name.endswith(".") or "/" in run_name or "\\" in run_name
+            or Path(run_name).is_absolute()):
+        raise ValueError("run_name must be one directory name beneath out-dir")
+    output_root = Path(out_dir).resolve()
+    run_dir = output_root / run_name
+    if run_dir.resolve().parent != output_root:
+        raise ValueError("run_name must remain beneath out-dir")
     meta = backend.describe()
-    summary = {
-        "run_name": run_name,
-        **meta,
-        "data_path": _display_path(Path(data_path)),
+    samples = meta.get("samples", 1)
+    if not isinstance(samples, int) or isinstance(samples, bool) or samples < 1:
+        raise ValueError("Backend samples must be a positive integer")
+    ids = [sc.scenario_id for sc in scenarios]
+    provenance = evaluation_provenance(
+        "single_step", "+".join(sorted({sc.generator_version or "legacy" for sc in scenarios})) or "empty",
+        {"verifier.py": ROOT / "verifier.py"},
+        {"prompt_sha256": sha256_file(ROOT / "prompts.py")}, ids,
+    )
+    identity = {
         "data_sha256": sha256_file(Path(data_path)),
-        "n_scenarios_in_data": len(scenarios),
-        **git_info(),
-        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-        **summarise(rows, skipped, meta.get("samples", 1)),
+        "selection_contents_sha256": hashlib.sha256(
+            "\n".join(dumps_scenario(sc) for sc in scenarios).encode("utf-8")).hexdigest(),
+        "backend": meta,
+        "requires_backend_state": callable(getattr(backend, "checkpoint_state", None)),
+        "scenario_difficulties": [sc.difficulty for sc in scenarios],
+        "provenance": provenance,
+        "runner_sources": {name: sha256_file(ROOT / name) for name in (
+            "scripts/evaluate.py", "scripts/backends.py", "scripts/evaluation_journal.py",
+            "scripts/provenance.py", "scripts/baselines.py", "scenario_io.py", "generator.py", "resolver.py")},
     }
-    with (run_dir / "summary.json").open("w", encoding="utf-8", newline="\n") as f:
-        json.dump(summary, f, indent=2)
-        f.write("\n")
-    return summary
+    with EvaluationJournal(run_dir, identity, ids, resume=resume) as journal:
+        summary_path = run_dir / "summary.json"
+        if (journal.state["status"] == "complete" and summary_path.is_file()
+                and (run_dir / "completions.jsonl").is_file()):
+            return json.loads(summary_path.read_text(encoding="utf-8"))
+        if journal.frames and journal.frames[-1].get("backend_state") is not None:
+            restore = getattr(backend, "restore_state", None)
+            if not callable(restore):
+                raise ValueError("Backend cannot restore saved continuation state")
+            restore(journal.frames[-1]["backend_state"])
+        journal.mark_running()
+        try:
+            for i in range(len(journal.frames), len(scenarios)):
+                sc = scenarios[i]
+                completions = backend.complete(sc)
+                rows = []
+                if completions is not None:
+                    if (not isinstance(completions, list) or len(completions) != samples
+                            or not all(isinstance(text, str) for text in completions)):
+                        raise ValueError("Backend must return every requested sample or an explicit skip")
+                    for k, text in enumerate(completions):
+                        rows.append({"scenario_id": sc.scenario_id, "difficulty": sc.difficulty,
+                                     "sample": k, "completion": text, "score": score(text, sc).to_dict()})
+                capture = getattr(backend, "checkpoint_state", None)
+                journal.append({"scenario_id": sc.scenario_id, "skipped": completions is None,
+                                "rows": rows, "backend_state": capture() if callable(capture) else None})
+                if progress and (i + 1) % 25 == 0:
+                    print(f"  {i + 1}/{len(scenarios)}", file=sys.stderr, flush=True)
+
+            rows = [row for frame in journal.frames for row in frame["rows"]]
+            skipped = sum(frame["skipped"] for frame in journal.frames)
+            scored_ids = {row["scenario_id"] for row in rows}
+            # Scores were produced by the implementation captured at run start.
+            # Do not relabel them by re-reading a potentially edited source file.
+            final_provenance = {**provenance, "scored_selection_sha256":
+                                selection_sha256(iid for iid in ids if iid in scored_ids)}
+            summary = {
+                "run_name": run_name, **meta, **final_provenance,
+                "data_path": _display_path(Path(data_path)), "data_sha256": identity["data_sha256"],
+                "n_scenarios_in_data": n_scenarios_in_data if n_scenarios_in_data is not None else len(scenarios),
+                "n_scenarios_selected": len(scenarios),
+                "run_status": "complete", "failed_attempts": journal.state["failed_attempts"],
+                "abandoned_attempts": journal.state.get("abandoned_attempts", 0),
+                **git_info(),
+                "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                **summarise(rows, skipped, samples),
+            }
+            atomic_write(run_dir / "completions.jsonl",
+                         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+            atomic_write(summary_path, json.dumps(summary, indent=2) + "\n")
+            journal.mark_complete()
+            return summary
+        except BaseException as exc:
+            journal.mark_failed(exc)
+            raise
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="score only the first N scenarios")
     p.add_argument("--run-name", help="results sub-directory (default: derived from backend and data)")
     p.add_argument("--out-dir", default=str(ROOT / "results"))
+    p.add_argument("--resume", action="store_true", help="continue an identity-matching journal; never overwrite older runs")
     be = p.add_argument_group("backend (one of)")
     be.add_argument("--strategy", help="baseline strategy name from scripts/baselines.STRATEGIES")
     be.add_argument("--model", help="HF model id or local path")
@@ -267,11 +333,13 @@ def main(argv: Optional[Sequence[str]] = None) -> dict:
         raise SystemExit("give exactly one of --data or --generate")
     data_path = Path(args.data) if args.data else generate_dataset(args.generate, args.seed, out_dir, args.split)
     scenarios = load_scenarios(data_path)
+    n_in_data = len(scenarios)
     if args.limit:
         scenarios = scenarios[: args.limit]
     backend = make_backend(args)
     run_name = args.run_name or default_run_name(args, data_path)
-    summary = run_evaluation(backend, scenarios, run_name, out_dir, data_path, progress=True)
+    summary = run_evaluation(backend, scenarios, run_name, out_dir, data_path, progress=True,
+                             n_scenarios_in_data=n_in_data, resume=args.resume)
     c = summary["composite"]
     print(f"{run_name}: composite {c['mean']:.4f} (95% CI {c['ci95_low']:.4f}-{c['ci95_high']:.4f}) "
           f"n={summary['n']} parse_fail={summary['parse_failure_rate']:.3f} "

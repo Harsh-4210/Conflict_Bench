@@ -56,6 +56,16 @@ class StrategyBackend:
     def complete(self, scenario) -> Optional[List[str]]:
         return [self.fn(scenario, self.rng)]
 
+    def checkpoint_state(self):
+        """JSON serializes tuples as arrays; restore them explicitly on continuation."""
+        return self.rng.getstate()
+
+    def restore_state(self, state):
+        def tuples(value):
+            return tuple(tuples(v) for v in value) if isinstance(value, (list, tuple)) else value
+
+        self.rng.setstate(tuples(state))
+
     def describe(self) -> Dict[str, Any]:
         return {"backend": "strategy", "strategy": self.name, "model": None, "adapter": None,
                 "samples": 1, "greedy": True, "temperature": 0.0, "strategy_seed": self.seed}
@@ -183,7 +193,8 @@ class ModelBackend:
         return {"backend": "model", "strategy": None, "model": self.model_id,
                 "adapter": self.adapter, "samples": self.samples, "greedy": self.greedy,
                 "temperature": self.temperature, "top_p": None if self.greedy else self.top_p,
-                "max_new_tokens": self.max_new_tokens, "max_prompt_tokens": self.max_prompt_tokens}
+                "max_new_tokens": self.max_new_tokens, "max_prompt_tokens": self.max_prompt_tokens,
+                "seed": self.seed}
 
 
 # ---------------------------------------------------------------------------

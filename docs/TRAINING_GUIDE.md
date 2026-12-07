@@ -1,6 +1,6 @@
 # ConflictBench — Training Guide
 
-There is one training pipeline, [`training/train_grpo.py`](../training/train_grpo.py), driven by one YAML file per setup in [`configs/`](../configs/). This guide describes what the code does. **None of these configs has been run on a GPU yet**, so there are no expected rewards or run times to quote; record what you see in `results/<run_name>/`.
+[`training/train_grpo.py`](../training/train_grpo.py) reads one YAML file per setup in [`configs/`](../configs/). The 10-step 0.5B smoke run and the two-step 3B training pilot completed in Docker on an RTX 4060 Laptop GPU. The [progress ledger](LUNA_PROGRESS.md#rtx-4060-3b-training-pilot-r1) records the runtime and validation scores. Longer 3B training and the held-out comparison remain open.
 
 ---
 
@@ -14,9 +14,16 @@ cd Conflict_Bench
 pip install -r requirements-train.txt
 ```
 
-`requirements-train.txt` pins every package to a released version. It leaves out torch, torchvision and xformers so that Colab and Kaggle keep their preinstalled CUDA build; its header gives the matching versions and the command for a bare machine. The pins were resolved from package metadata and are **not yet confirmed by a GPU run**. After the first successful smoke run, refresh them from `results/grpo_smoke/pip_freeze.txt` as the header explains.
+`requirements-train.txt` pins every listed package to a released version. It leaves out torch, torchvision and xformers so Colab and Kaggle can keep compatible preinstalled CUDA builds. Its header gives the versions used in Docker and the command for a bare machine. The local Docker stack passed the 0.5B smoke run. Its resolved package versions are recorded in the run's `pip_freeze.txt`.
 
 ## 2. The configs
+
+`configs/grpo_4060.yaml` is an additional **experimental low-memory preset**, migrated from the former
+`train_grpo_prod.py`: 120 train / 20 val scenarios at level 1, two epochs, batch 1 with accumulation 4,
+four generations, a 3072-token prompt budget and 1024-token completion budget. It uses the maintained
+pipeline's train/val splits, shared prompt, token-length filter, reward and checkpoint selection. Reporting
+is local (`report_to: none`, `hub_repo: null`). The two-step pilot ran on an 8 GB GPU with four
+validation scenarios. The full two-epoch run and 20-scenario validation still need verification.
 
 | | `grpo_smoke.yaml` | `grpo_t4.yaml` | `grpo_a10g.yaml` |
 |---|---|---|---|
@@ -37,6 +44,13 @@ pip install -r requirements-train.txt
 
 Every config sets `report_to: none` and `hub_repo: null`, so by default nothing is sent to W&B or the Hugging Face Hub. All keys are checked when the file is loaded (`training/config.py`); for example the run stops before loading a model if `max_prompt_tokens + max_completion_tokens > max_seq_length`, if batch × accumulation is not divisible by `num_generations`, or if `save_steps` is not a multiple of `eval_steps`.
 
+Configuration parsing now also rejects malformed/duplicate-key YAML, nonmapping inputs, nonstring
+setting names, nonfinite numeric values, overflowing difficulty-weight sums and ambiguous difficulty
+keys instead of silently normalizing them. Malformed YAML in `--set` becomes an argparse error.
+Empty/null root YAML documents are rejected; use an explicit `{}` mapping for defaults. File and CLI
+YAML parsing share duplicate-key and invalid-timestamp handling. Regression tests for these boundary cases are written and await Harsh's execution; see
+[the progress ledger](LUNA_PROGRESS.md).
+
 ## 3. Run
 
 ```bash
@@ -53,6 +67,22 @@ python -m training.train_grpo --config configs/grpo_smoke.yaml
 python -m training.train_grpo --config configs/grpo_t4.yaml
 python -m training.train_grpo --config configs/grpo_a10g.yaml
 ```
+
+To check settings without model libraries, downloads or training, use:
+
+```bash
+python -m training.train_grpo --config configs/grpo_4060.yaml --check-config
+```
+
+This prints the validated config as JSON, including command-line overrides. It does not measure token
+lengths. `--check-config` and `--dry-run` are mutually exclusive. A tokenizer-only dry run needs
+`transformers==4.57.6` and `pyyaml==6.0.3`, but not torch or Unsloth; install these in a separate environment
+to keep the CPU test environment unchanged.
+
+`python train_grpo_prod.py [args]` is now a deprecated compatibility command that selects
+`configs/grpo_4060.yaml` unless `--config` is supplied. It runs the same maintained pipeline, with no
+separate character filter, prompt, reward function or evaluation implementation. Its former `--eval`
+option directs you to `scripts/evaluate.py --model <base-model> --adapter <adapter-path>`.
 
 Overrides without editing the YAML:
 
@@ -116,3 +146,86 @@ This scores every test scenario with greedy decoding and the same prompt, and wr
 - **What it runs.** `train_script.py` loads `configs/grpo_a10g.yaml` from that checkout and calls the same `training.train_grpo.train`. The settings table in the UI comes from constants in `train_script.py`; the run, and `tests/test_training_space_lock.py`, refuse to go ahead if they differ from the YAML.
 - **Cost lock.** The Start button works only with the password in the Space secret `TRAIN_PASSWORD`; without that secret, training is disabled. Also keep the Space private or paused when not in use (a manual setting on huggingface.co).
 - **Hub upload.** Optional: set `HF_REPO_ID` (and the `HF_TOKEN` secret) to push the adapter.
+
+## Local Docker GPU run (Windows PowerShell)
+
+Docker Desktop must use its Linux engine with NVIDIA GPU support. The local runtime installs the same
+pinned stack as the training Space and mounts your current checkout, including uncommitted changes.
+The build context contains only `requirements-train.txt`; it does not copy local credentials or datasets
+into the image. Model downloads are retained in a named Docker volume.
+
+```powershell
+docker build -f docker/training/Dockerfile -t conflictbench-training:local .
+
+$repoPath = (Get-Location).Path
+docker run --rm --gpus all --mount "type=bind,source=$repoPath,target=/workspace" --mount type=volume,source=conflictbench-hf-cache,target=/cache/huggingface conflictbench-training:local python -m training.train_grpo --config configs/grpo_smoke.yaml --dry-run
+
+docker run --rm --gpus all --shm-size 2g --mount "type=bind,source=$repoPath,target=/workspace" --mount type=volume,source=conflictbench-hf-cache,target=/cache/huggingface conflictbench-training:local
+```
+
+The last command defaults to the 10-step smoke config. It writes checkpoints to
+`conflictbench-grpo-output/grpo_smoke/` and logs and metadata to `results/grpo_smoke/` on the host.
+There are no published ports, W&B reporting or automatic Hub uploads. The first build downloads several
+GB of CUDA and training dependencies. Passing the smoke test validates the pipeline, not model quality.
+
+### 3B preflight on the RTX 4060
+
+Set the repository path explicitly so a fresh PowerShell window mounts the correct folder.
+Replace `C:\path\to\conflictbench` with your checkout path. The Docker arguments reuse the model cache.
+
+```powershell
+$repoPath = 'C:\path\to\conflictbench'
+$cbDocker = @("run", "--rm", "--gpus", "all", "--shm-size", "2g", "--mount", "type=bind,source=$repoPath,target=/workspace", "--mount", "type=volume,source=conflictbench-hf-cache,target=/cache/huggingface", "--workdir", "/workspace", "conflictbench-training:local")
+```
+
+Check that the 3B preset retains its training and validation prompts.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --dry-run
+```
+
+Then sample the 4-bit base model twice per scenario on a separate set of six generated validation
+scenarios. This diagnostic spans difficulties 1–3. The training preset itself uses difficulty 1.
+Outputs go under ignored `dist/` so they stay outside the held-out leaderboard.
+
+```powershell
+docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --generate 6 --split val --seed 20261205 --samples 2 --temperature 0.9 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name qwen3b_preflight --out-dir dist/3b-preflight
+```
+
+Review `dist/3b-preflight/qwen3b_preflight/summary.json` and `completions.jsonl` for complete JSON,
+nonzero scores and differences within each pair of answers. The [first local run](LUNA_PROGRESS.md#rtx-4060-3b-preflight-r1)
+produced different scores in all six pairs. Both format failures occurred at difficulty 3.
+
+### 3B training pilot on the RTX 4060
+
+In the same PowerShell session, use the 4060 preset for two optimizer steps. Keep its four
+generations per prompt and 1,024-token completion cap. Use four validation scenarios, log each
+step and save a checkpoint at step 2. Set warmup to zero because the preset's warmup lasts 12 steps.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --max-steps 2 --run-name grpo_4060_pilot --output-dir conflictbench-grpo-output/grpo_4060_pilot --set results_dir=dist/3b-pilot --set val_size=4 --set warmup_steps=0 --set logging_steps=1 --set eval_steps=2 --set save_steps=2
+```
+
+Look for `global_step: 2`, `reward_errors_total: 0` and the validation metrics in
+`dist/3b-pilot/grpo_4060_pilot/final_metrics.json`. Review `log_history.json` in the same directory
+for reward variation and clipped generations. The checkpoint and final adapter are under
+`conflictbench-grpo-output/grpo_4060_pilot/`. This pilot checks training memory and the save path.
+Model improvement requires a trained-versus-base evaluation.
+
+### 20-step 3B training trial
+
+The two-step pilot took about 10 minutes, including two validation passes. Run a fresh 20-step
+trial to measure training behavior over more prompts before committing to a two-epoch run. This
+keeps four generations per prompt and uses two warmup steps. It evaluates on four difficulty-1
+scenarios and saves checkpoints at steps 10 and 20, then runs final validation. Outputs are separate
+from the pilot. Budget roughly 30–45 minutes on the same RTX 4060 based on the pilot's step and
+validation times. Longer completions can extend that estimate.
+
+```powershell
+docker @cbDocker python -m training.train_grpo --config configs/grpo_4060.yaml --max-steps 20 --run-name grpo_4060_trial20 --output-dir conflictbench-grpo-output/grpo_4060_trial20 --set results_dir=dist/3b-trial --set val_size=4 --set warmup_steps=2 --set logging_steps=1 --set eval_steps=10 --set save_steps=10
+```
+
+Review `dist/3b-trial/grpo_4060_trial20/final_metrics.json` and `log_history.json` for completed
+steps, reward variation, clipping, reward errors and checkpoint selection. Compare the selected
+adapter and the same 4-bit base model on identical validation scenarios outside the checkpoint
+selection set before using the fixed test set.

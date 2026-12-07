@@ -1,0 +1,60 @@
+{
+  "run_name": "grpo_smoke",
+  "git_commit": "24f7fc4aad81aae070912632bcdd773212419f55",
+  "best_model_checkpoint": "conflictbench-grpo-output/grpo_smoke/checkpoint-5",
+  "best_metric_name": "eval_reward",
+  "best_metric": 0.04700000025331974,
+  "global_step": 10,
+  "final_val_metrics": {
+    "eval_loss": -0.03007909283041954,
+    "eval_runtime": 51.4292,
+    "eval_samples_per_second": 0.078,
+    "eval_steps_per_second": 0.039,
+    "eval_num_tokens": 27978.0,
+    "eval_completions/mean_length": 237.125,
+    "eval_completions/min_length": 158.5,
+    "eval_completions/max_length": 315.75,
+    "eval_completions/clipped_ratio": 0.375,
+    "eval_completions/mean_terminated_length": 110.625,
+    "eval_completions/min_terminated_length": 62.5,
+    "eval_completions/max_terminated_length": 158.75,
+    "eval_rewards/reward_composite/mean": 0.02057499997317791,
+    "eval_rewards/reward_composite/std": 0.029097444377839565,
+    "eval_rewards/reward_correct_final_state/mean": 0.04572500102221966,
+    "eval_rewards/reward_correct_final_state/std": 0.06466491892933846,
+    "eval_rewards/reward_conflict_identification/mean": 0.0,
+    "eval_rewards/reward_conflict_identification/std": 0.0,
+    "eval_rewards/reward_no_contradictions/mean": 0.0,
+    "eval_rewards/reward_no_contradictions/std": 0.0,
+    "eval_reward": 0.02057499997317791,
+    "eval_reward_std": 0.029097444377839565,
+    "eval_frac_reward_zero_std": 0.5,
+    "eval_reward_errors_total": 0.0,
+    "epoch": 0.5
+  },
+  "reward_errors_total": 0,
+  "rewards_scored": 44,
+  "adapter_dir": "conflictbench-grpo-output/grpo_smoke/final",
+  "dataset": {
+    "train": {
+      "1": {
+        "target": 20,
+        "generated": 20,
+        "dropped_too_long": 0,
+        "dropped_duplicate": 0,
+        "kept": 20,
+        "max_tokens_seen": 1274
+      }
+    },
+    "val": {
+      "1": {
+        "target": 4,
+        "generated": 4,
+        "dropped_too_long": 0,
+        "dropped_duplicate": 0,
+        "kept": 4,
+        "max_tokens_seen": 1283
+      }
+    }
+  }
+}
