@@ -232,21 +232,39 @@ inference on the same GPU.
 
 ### Compare the 3B base model and trial adapter
 
-Use the Docker arguments from the [3B preflight](#3b-preflight-on-the-rtx-4060). Run these commands
-in order. Both generate the same 24 validation scenarios from a seed distinct from the trainer's
+Use the source at `ff4bd77`, the trial's Git commit. Later checkouts default to v3, while the
+trial trained on v2. If `dist/trial20-v2-ff4bd77` is missing, create it from the repository root.
+
+```powershell
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+git archive --format=tar --output=dist/trial20-v2-ff4bd77.tar ff4bd77
+New-Item -ItemType Directory -Path dist/trial20-v2-ff4bd77
+tar -xf dist/trial20-v2-ff4bd77.tar -C dist/trial20-v2-ff4bd77
+```
+
+Set `$repoPath` as in the [3B preflight](#3b-preflight-on-the-rtx-4060), then mount the archived
+source separately at `/evaluation` and keep `/workspace` for local model artifacts and outputs.
+
+```powershell
+$cbCompareDocker = @("run", "--rm", "--gpus", "all", "--shm-size", "2g", "--mount", "type=bind,source=$repoPath,target=/workspace", "--mount", "type=bind,source=$repoPath\dist\trial20-v2-ff4bd77,target=/evaluation,readonly", "--mount", "type=volume,source=conflictbench-hf-cache,target=/cache/huggingface", "--workdir", "/workspace", "conflictbench-training:local")
+```
+
+Run the commands below in order. Both generate the same 24 v2 validation scenarios from a seed distinct from the trainer's
 validation seed, with eight per difficulty. Each model gives one greedy answer per prompt. Both
 arms use the same 4-bit base, prompt cap and completion cap. The final adapter contains the weights
 from `checkpoint-20`, which had the highest scheduled validation reward in the trial.
 
 ```powershell
-docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_base --out-dir dist/3b-trial-comparison
+docker @cbCompareDocker python /evaluation/scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_base --out-dir dist/3b-trial-comparison-v2
 ```
 
 ```powershell
-docker @cbDocker python scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --adapter conflictbench-grpo-output/grpo_4060_trial20/final --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_adapter --out-dir dist/3b-trial-comparison
+docker @cbCompareDocker python /evaluation/scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --adapter conflictbench-grpo-output/grpo_4060_trial20/final --generate 24 --split val --seed 20261207 --samples 1 --max-prompt-tokens 3072 --max-new-tokens 1024 --run-name trial20_adapter --out-dir dist/3b-trial-comparison-v2
 ```
 
-Check that both `summary.json` files report the same `data_sha256` and `scored_selection_sha256`.
+Check that both `summary.json` files report `task_version: v2` and matching `data_sha256` and
+`scored_selection_sha256`. The source archive has no Git metadata. Its version is recorded by the
+commit used to create it and by the evaluator's scorer and prompt hashes.
 Match `completions.jsonl` rows by scenario ID to measure the adapter-minus-base difference overall
 and by difficulty. Inspect parse failures and final-state accuracy before deciding whether to
 train longer. Reserve `data/test_v1.jsonl` for the final evaluation.
