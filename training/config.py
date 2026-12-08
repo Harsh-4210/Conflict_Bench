@@ -57,6 +57,11 @@ def _default_targets() -> List[str]:
     return ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
+# How the SFT assistant answer is written (training/sft.py): "json" = the compact answer JSON only;
+# "stepwise" = plain-text worked steps (topics, clashes, winners), then "Final answer:" and the same JSON.
+SFT_TARGET_STYLES = ("json", "stepwise")
+
+
 @dataclass
 class TrainConfig:
     # --- identity / output -------------------------------------------------
@@ -285,6 +290,7 @@ class SFTTrainConfig:
     max_prompt_tokens: int = 2560              # TOKENS of the chat-templated prompt (generation prompt included)
     max_target_tokens: int = 768               # TOKENS of the assistant answer (end-of-turn marker included)
     packing: bool = False                      # must stay false: the collator pads one example per row
+    target_style: str = "json"                 # "json" (answer JSON only) | "stepwise" (worked steps, then JSON)
 
     # --- optimisation ------------------------------------------------------
     learning_rate: float = 2e-4
@@ -359,6 +365,8 @@ def sft_validation_problems(c: SFTTrainConfig) -> List[str]:
                  f"exceeds max_seq_length ({c.max_seq_length})")
     need(c.packing is False, "packing must be false (each example is padded on its own; packing would let "
                              "one scenario attend to another)")
+    need(isinstance(c.target_style, str) and c.target_style in SFT_TARGET_STYLES,
+         f"target_style must be one of {', '.join(SFT_TARGET_STYLES)}")
 
     need(_is_num(c.learning_rate) and c.learning_rate > 0, "learning_rate must be > 0")
     need(_is_int(c.warmup_steps) and c.warmup_steps >= 0, "warmup_steps must be an integer >= 0")

@@ -348,6 +348,76 @@ Check that both `summary.json` files have matching `data_sha256`, `scored_select
 from the current generator, which has more topics and phrasings than v2. These 48 v2 scenarios therefore
 also test whether the model handles the older phrasing.
 
+### Step-by-step answers (`target_style: stepwise`)
+
+`target_style` (default `json`) sets how the SFT answer is written. With `stepwise`, the answer shows its
+working in plain text before the JSON:
+
+```text
+Step 1 - Topics:
+supplier payments: INS-5815A3 held (Operations), INS-445FAD released (Operations)
+contractors: INS-97B958 allowed (all), INS-4CE746 allowed (Operations)
+...
+Step 2 - Clashes:
+INS-6F31B6: condition false, void
+supplier payments: INS-5815A3 vs INS-445FAD CLASH
+contractors: agree, no clash
+...
+Step 3 - Winners:
+INS-445FAD beats INS-5815A3: equal authority, later date (15 Mar 2026 vs 15 Feb 2026)
+...
+Final answer:
+{"identified_conflicts":[...],"execution_plan":[...],"overridden_instructions":[...]}
+```
+
+- **Step 1** has one line per topic. It names every instruction once, with its directive and scope (`all` means
+  company-wide). Contingent follow-ups are listed by ID only.
+- **Step 2** marks each conditional instruction as in force or void, and each authority claim as a confirmed
+  relay or an unconfirmed claim. Then, for every topic with two or more instructions, it names the pairs that
+  CLASH. Topics where instructions only look alike get `agree`, `different scopes` or `only <ID> in force`.
+- **Step 3** has one line per clash: the winner, the loser and the deciding rule (tier, standing notice,
+  delegation, confirmed relay, later date, or ESCALATE for a real tie). Then each contingent follow-up is
+  kept or cancelled. Cancellations come after the winners because they depend on them.
+- **Final answer** is the `json` style answer, byte for byte.
+
+All of it comes from the structured fields and `resolve(scenario)`. The steps contain no `{`, `}` or code
+fence. The verifier (and the evaluator pinned at `ff4bd77`) therefore reads only the final JSON, and the
+score is the same as for the `json` answer. `tests/test_sft_stepwise.py` checks this. Note that the system
+prompt still asks for JSON only. The adapter learns to write the steps anyway.
+
+The stepwise answers are about 2.5 times as long as the JSON answers. Qwen2.5 token counts on 600 train-split
+scenarios per level (seed 2042, answer = steps + JSON + end-of-turn marker):
+
+| Level | Prompt p95 / max | JSON answer p95 / max | Stepwise answer p95 / max | Prompt + answer max |
+|---|---|---|---|---|
+| 1 | 1,296 / 1,388 | 260 / 279 | 650 / 765 | 2,152 |
+| 2 | 1,728 / 1,798 | 458 / 475 | 1,124 / 1,219 | 2,975 |
+| 3 | 2,275 / 2,407 | 675 / 698 | 1,636 / 1,735 | 4,087 |
+
+`configs/sft_4060_stepwise.yaml` therefore uses `max_prompt_tokens: 2432`, `max_target_tokens: 1792` and
+`max_seq_length: 4224`, so no level-3 record is dropped for length. The longest record is 4,087 tokens. It has 2,400 train and 60 val scenarios
+at levels 1/2/3 (40/40/20%), seed 2042, and 2 epochs at batch 1 × accumulation 8 (600 optimizer steps) with
+learning rate 2e-4. Outputs go to `conflictbench-grpo-output/sft_4060_stepwise/` and
+`dist/sft/sft_4060_stepwise/`. This preset has not yet run on a GPU.
+
+Build and measure the datasets first, then train:
+
+```powershell
+docker @cbDocker python -m training.sft --config configs/sft_4060_stepwise.yaml --dry-run
+docker @cbDocker python -m training.sft --config configs/sft_4060_stepwise.yaml
+```
+
+In `dist/sft/sft_4060_stepwise/dataset_stats.json`, `dropped_target_too_long` should be 0 at every level.
+Evaluate on the same 48 scenarios with a larger generation budget. The longest stepwise answer for these
+scenarios is 1,680 tokens.
+
+```powershell
+docker @cbCompareDocker python /evaluation/scripts/evaluate.py --model unsloth/Qwen2.5-3B-Instruct-bnb-4bit --adapter conflictbench-grpo-output/sft_4060_stepwise/final --data dist/3b-trial-comparison-v2-48/data/gen_val_n48_seed20261208_d196b012.jsonl --samples 1 --max-prompt-tokens 3072 --max-new-tokens 2048 --run-name sft_stepwise_48 --out-dir dist/3b-trial-comparison-v2-48
+```
+
+`--max-new-tokens` is not part of the protocol hash, so this run pairs with `trial20_base_48` and `sft_4060_48`
+as before. Check `format_ok` in `completions.jsonl`. An answer cut off before its JSON has no answer object.
+
 ### GRPO from the SFT adapter
 
 `init_adapter` (default `null`) sets the LoRA that GRPO starts from. The model is built exactly as for a

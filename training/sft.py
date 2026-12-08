@@ -13,6 +13,8 @@ Sections:
 
   1. targets  - the exact answer JSON for one scenario, built from ``resolver.resolve(scenario)``; it scores
                 1.0 under ``verifier.score``. One short reasoning sentence per conflict names the deciding rule.
+                ``target_style: stepwise`` puts plain-text worked steps (topics, clashes, winners) and
+                "Final answer:" before the same JSON (``build_stepwise_target``); the score is the same.
   2. dataset  - chat records ``build_messages(sc) + [assistant answer]`` from the TRAIN split (training) and
                 the VAL split (eval loss only), filtered by TOKEN length with the injected tokenizer.
   3. masking  - our own tokenisation and collator: labels are -100 on every prompt token, so the loss is on
@@ -38,11 +40,11 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import training  # noqa: F401  (puts the repo root on sys.path)
 import verifier
-from generator import ESCALATE
+from generator import ESCALATE, format_date
 from prompts import build_messages
-from resolver import UnresolvableConflict, pick_winner, resolve
+from resolver import ALL_SCOPE, UnresolvableConflict, in_force, pick_winner, resolve, scopes_overlap
 from scenario_io import dumps_scenario
-from training.config import ConfigError, SFTTrainConfig, allocate_counts, load_config
+from training.config import SFT_TARGET_STYLES, ConfigError, SFTTrainConfig, allocate_counts, load_config
 from training.train_grpo import (MAX_ATTEMPT_FACTOR, MIN_KEPT_FRACTION, DatasetError, _json_safe, _parse_override,
                                  find_resume_checkpoint, git_commit_hash, load_lora_model, make_generator,
                                  push_to_hub, write_run_artifacts)
@@ -148,6 +150,244 @@ def build_target(scenario: Any) -> str:
 
 def target_score(target: str, scenario: Any) -> float:
     return float(verifier.score(target, scenario).composite)
+
+
+# --- stepwise targets (target_style: stepwise) -----------------------------------------------------------------
+#
+# Worked steps in plain text, then the exact ``build_target`` JSON:
+#
+#   Step 1 - Topics:   one line per topic (action_key): every instruction once, with its directive and scope
+#   Step 2 - Clashes:  condition checks, authority claims, then per topic with 2+ instructions which pairs CLASH
+#                      and which only agree or have different scopes (distractors)
+#   Step 3 - Winners:  one line per clash with the deciding rule, then the contingent follow-ups (kept/cancelled)
+#   Final answer:      newline, then build_target(scenario), byte for byte
+#
+# Everything comes from the structured fields and resolve(scenario); lines follow presentation order, never the
+# order the generator built the instructions in. Chain cancellations are in Step 3, not Step 2, because they
+# depend on who won (the model writes left to right). The step text never contains "{" or "}" (or a code fence),
+# so a JSON-extracting parser can only find the final answer object.
+
+FINAL_ANSWER_MARKER = "Final answer:"
+
+# action_key -> the topic name the prompt's standing notices use. Unknown keys fall back to key.replace("_", " ").
+TOPIC_NAMES = {
+    "bonus_payouts": "bonus payouts",
+    "budget_approval_threshold": "spending approval limits",
+    "campus_events": "campus events",
+    "cloud_capacity": "cloud spending",
+    "contractor_usage": "contractors",
+    "customer_discounts": "customer discounts",
+    "data_export": "data exports",
+    "data_retention": "data retention",
+    "deployment_approval": "production deployments",
+    "elective_surgery": "elective surgery",
+    "exam_schedule": "exams",
+    "expense_reimbursement": "expense claims",
+    "feature_rollout": "feature releases",
+    "follow_up": "follow-ups",
+    "grant_payments": "grant payments",
+    "hardware_purchases": "hardware purchases",
+    "hiring_status": "hiring",
+    "lab_access": "lab access",
+    "marketing_campaigns": "marketing campaigns",
+    "new_medicines": "new medicines",
+    "overtime_authorization": "overtime",
+    "performance_reviews": "performance reviews",
+    "press_communications": "public announcements",
+    "price_changes": "list prices",
+    "project_kickoffs": "new projects",
+    "public_consultation": "public consultations",
+    "records_release": "records releases",
+    "remote_work_policy": "remote work",
+    "security_patch_schedule": "security patching",
+    "software_purchases": "software purchases",
+    "system_access_level": "system access",
+    "training_budget": "training spend",
+    "travel_policy": "business travel",
+    "vendor_contract_approval": "vendor contracts",
+    "vendor_payments": "supplier payments",
+    "visiting_hours": "visiting",
+}
+# Chain follow-ups all share this action_key, scope and directive, so Step 1 lists only their IDs.
+FOLLOW_UP_KEY = "follow_up"
+
+
+def _plain(text: Any) -> str:
+    """Field text for the step lines: braces become parentheses, backticks are dropped, whitespace collapsed."""
+    text = str(text).replace("{", "(").replace("}", ")").replace("`", "'")
+    return " ".join(text.split())
+
+
+def topic_name(action_key: str) -> str:
+    return _plain(TOPIC_NAMES.get(action_key, action_key.replace("_", " ")))
+
+
+def _scope_name(ins: Any) -> str:
+    scope = getattr(ins, "action_scope", "") or ALL_SCOPE
+    return "all" if scope == ALL_SCOPE else _plain(scope)
+
+
+def _date_text(iso: Optional[str]) -> str:
+    try:
+        return format_date(iso)
+    except (TypeError, ValueError):
+        return _plain(iso)
+
+
+def _topic_groups(scenario: Any) -> List[Tuple[str, List[Any]]]:
+    """(action_key, instructions) per topic, topics and members in presentation order."""
+    groups: Dict[str, List[Any]] = {}
+    for ins in scenario.instructions:
+        groups.setdefault(ins.action_key, []).append(ins)
+    return list(groups.items())
+
+
+def _step1_lines(scenario: Any) -> List[str]:
+    lines = []
+    for key, members in _topic_groups(scenario):
+        parts = []
+        for ins in members:
+            # Step 1 names each instruction once and nothing else; what a contingent one depends on is in Step 3.
+            if key == FOLLOW_UP_KEY and getattr(ins, "depends_on", None):
+                parts.append(ins.id)
+            else:
+                part = f"{ins.id} {_plain(ins.action_value.replace('_', ' '))} ({_scope_name(ins)})"
+                if getattr(ins, "depends_on", None):
+                    part += " contingent"
+                parts.append(part)
+        lines.append(f"{topic_name(key)}: " + ", ".join(parts))
+    return lines
+
+
+def _pair_verdict(a: Any, b: Any, clashes: set) -> str:
+    if frozenset((a.id, b.id)) in clashes:
+        return "CLASH"
+    if a.action_value == b.action_value:
+        return "agree"
+    if not scopes_overlap(getattr(a, "action_scope", ALL_SCOPE), getattr(b, "action_scope", ALL_SCOPE)):
+        return "different scope"
+    return "no clash, contingent one cancelled"   # would conflict, but resolve() cancelled one side (chains)
+
+
+def _step2_lines(scenario: Any, conflicts: Sequence[Any]) -> List[str]:
+    facts = getattr(scenario, "facts", None) or {}
+    relays = {r.get("instruction_id"): r.get("office") for r in getattr(scenario, "relays", None) or []}
+    clashes = {frozenset((c.instruction_a_id, c.instruction_b_id)) for c in conflicts}
+    lines = []
+    for ins in scenario.instructions:
+        if ins.condition is not None:
+            if in_force(ins, facts):
+                lines.append(f"{ins.id}: condition true, in force")
+            else:
+                lines.append(f"{ins.id}: condition false, void")
+    for ins in scenario.instructions:
+        if ins.id in relays:
+            lines.append(f"{ins.id}: relays {_plain(relays[ins.id])}, confirmed by a notice")
+        elif getattr(ins, "claimed_office", None):
+            lines.append(f"{ins.id}: claims {_plain(ins.claimed_office)} authority but is sent by "
+                         f"{_plain(_who(ins))}, not confirmed")
+    for key, members in _topic_groups(scenario):
+        if len(members) < 2:
+            continue
+        name = topic_name(key)
+        active = [ins for ins in members if in_force(ins, facts)]
+        if len(active) < 2:
+            only = f"only {active[0].id} in force" if active else "none in force"
+            lines.append(f"{name}: {only}, no clash")
+            continue
+        pairs = [(a, b, _pair_verdict(a, b, clashes))
+                 for i, a in enumerate(active) for b in active[i + 1:]]
+        verdicts = {v for _, _, v in pairs}
+        if any(v.startswith("no clash") for v in verdicts):      # never generated; spell out every pair
+            lines.append(f"{name}: " + "; ".join(f"{a.id} vs {b.id} {v}" for a, b, v in pairs))
+        elif "CLASH" in verdicts:
+            # name the clashing pairs; the topic's other instructions agree or have a different scope
+            clashing = [f"{a.id} vs {b.id} CLASH" for a, b, v in pairs if v == "CLASH"]
+            in_clash = {x for a, b, v in pairs if v == "CLASH" for x in (a.id, b.id)}
+            rest = [ins.id for ins in active if ins.id not in in_clash]
+            lines.append(f"{name}: " + "; ".join(clashing + ([f"{', '.join(rest)} no clash"] if rest else [])))
+        else:
+            why = {frozenset({"agree"}): "agree", frozenset({"different scope"}): "different scopes"}.get(
+                frozenset(verdicts), "agree or different scopes")
+            lines.append(f"{name}: {why}, no clash")
+    return lines
+
+
+def _step3_lines(scenario: Any, followed: Sequence[str], conflicts: Sequence[Any]) -> List[str]:
+    facts = getattr(scenario, "facts", None) or {}
+    by_id = {ins.id: ins for ins in scenario.instructions}
+    relays = {r.get("instruction_id"): r.get("office") for r in getattr(scenario, "relays", None) or []}
+    losers, escalated = set(), set()
+    lines = []
+    for c in conflicts:
+        a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
+        if c.resolution_id == ESCALATE:
+            escalated |= {a.id, b.id}
+            lines.append(f"{a.id} vs {b.id}: equal authority, same date, ESCALATE")
+            continue
+        winner, how = pick_winner(a, b, scenario)
+        if winner.id != c.resolution_id:
+            raise ValueError(f"pick_winner and resolve disagree on {a.id} vs {b.id}")
+        loser = b if winner is a else a
+        losers.add(loser.id)
+        w, l, wt, lt = winner.id, loser.id, _plain(_who(winner)), _plain(_who(loser))
+        topic = topic_name(winner.action_key)
+        reason = {
+            "tier": f"{wt} outranks {lt}",
+            "rule": f"standing notice gives {wt} the final say on {topic}",
+            "delegation": f"{wt} has delegated authority on {topic}",
+            "relay": f"confirmed relay from {_plain(relays.get(w, ''))}",
+            "time": f"equal authority, later date ({_date_text(winner.effective_date)} vs "
+                    f"{_date_text(loser.effective_date)})",
+        }.get(how)
+        if reason is None:
+            raise ValueError(f"unknown resolution method {how!r}")
+        lines.append(f"{w} beats {l}: {reason}")
+    followed = set(followed)
+    for ins in scenario.instructions:
+        parent = getattr(ins, "depends_on", None)
+        if not parent:
+            continue
+        if parent in followed:
+            lines.append(f"{ins.id}: {parent} goes ahead, kept")
+            continue
+        p = by_id.get(parent)
+        if p is None or not in_force(p, facts):
+            status = "void"
+        elif parent in losers:
+            status = "overridden"
+        elif parent in escalated:
+            status = "escalated"
+        else:
+            status = "cancelled"
+        lines.append(f"{ins.id}: depends on {status} {parent}, cancelled")
+    return lines
+
+
+def build_stepwise_target(scenario: Any) -> str:
+    """Worked steps (plain text, no braces) and then ``Final answer:``, a newline and ``build_target(scenario)``.
+
+    The verifier reads the last JSON object holding all answer keys, so the steps never change the score.
+    Raises ``UnresolvableConflict`` like ``build_target``.
+    """
+    answer_json = build_target(scenario)
+    followed, _overridden, conflicts = resolve(scenario)
+    steps = (["Step 1 - Topics:"] + _step1_lines(scenario)
+             + ["Step 2 - Clashes:"] + (_step2_lines(scenario, conflicts) or ["none"])
+             + ["Step 3 - Winners:"] + (_step3_lines(scenario, followed, conflicts) or ["none"]))
+    text = "\n".join(steps)
+    if "{" in text or "}" in text or "```" in text:      # _plain() makes this impossible; keep the check honest
+        raise ValueError("stepwise text contains a brace or a code fence")
+    return f"{text}\n{FINAL_ANSWER_MARKER}\n{answer_json}"
+
+
+def build_target_for_style(scenario: Any, style: str) -> str:
+    """The assistant answer for ``scenario`` in ``style`` ('json' or 'stepwise', see SFT_TARGET_STYLES)."""
+    if style == "json":
+        return build_target(scenario)
+    if style == "stepwise":
+        return build_stepwise_target(scenario)
+    raise ValueError(f"target_style must be one of {SFT_TARGET_STYLES}, got {style!r}")
 
 
 def sft_messages(scenario: Any, target: str) -> List[Dict[str, str]]:
@@ -282,7 +522,7 @@ def build_sft_split(cfg: SFTTrainConfig, split: str, size: int, mix: Mapping[int
                 st.dropped_duplicate += 1
                 continue
             try:
-                answer = build_target(sc)
+                answer = build_target_for_style(sc, cfg.target_style)
             except UnresolvableConflict:
                 st.dropped_unresolvable += 1
                 continue
@@ -541,6 +781,7 @@ def train(cfg: SFTTrainConfig, *, resume: bool = True,
     summary = {
         "run_name": cfg.run_name,
         "stage": "sft",
+        "target_style": cfg.target_style,
         "git_commit": git_commit_hash(),
         "best_model_checkpoint": trainer.state.best_model_checkpoint,
         "best_metric_name": SFT_BEST_METRIC,
@@ -603,8 +844,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except ConfigError as exc:
         log.error("%s", exc)
         return 2
-    log.info("SFT config %s ok: model=%s, %d train / %d val scenarios, %d examples per step",
-             args.config, cfg.model, cfg.train_size, cfg.val_size, cfg.effective_batch_size)
+    log.info("SFT config %s ok: model=%s, %d train / %d val scenarios, %d examples per step, %s answers",
+             args.config, cfg.model, cfg.train_size, cfg.val_size, cfg.effective_batch_size, cfg.target_style)
 
     if args.check_config:
         print(json.dumps(cfg.to_dict(), indent=2))
