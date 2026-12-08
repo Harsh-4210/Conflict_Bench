@@ -167,6 +167,34 @@ the underlying check. The conflict-identification and no-contradictions rubrics 
 final-state rubric is partly right, so GRPO has a signal to improve conflict detection.
 The 20-step run uses `beta=0` (with LoRA, TRL's KL reference is the base model, not SFT).
 
+### GRPO from the SFT adapter: 20 steps (R3)
+
+The run used `configs/grpo_4060.yaml` with `--max-steps 20 --set init_adapter=conflictbench-grpo-output/sft_4060/final --set beta=0.0`.
+It finished with exit code 0 and no reward errors. Training took 13 minutes. Every step had reward variance
+(`frac_reward_zero_std=0`), and no completion was clipped. Training reward stayed flat (about 0.25 in steps 2–10,
+about 0.23 in steps 11–20), and 4-scenario validation was 0.236 at step 10 and 0.229 at step 20.
+
+On the same 48 scenarios (same pinned evaluator and hashes, greedy):
+
+| Model | Composite (95% CI) | Format fail | Final state | Conflict ID | No contradictions | D1 / D2 / D3 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Base | 0.101 (0.079–0.123) | 31.3% | 0.225 | 0.000 | 0.000 | 0.137 / 0.114 / 0.052 |
+| GRPO 20 (from base) | 0.094 (0.072–0.118) | 37.5% | 0.206 | 0.005 | 0.000 | 0.133 / 0.084 / 0.065 |
+| SFT | 0.229 (0.209–0.253) | 0% | 0.487 | 0.021 | 0.016 | 0.263 / 0.221 / 0.204 |
+| SFT + GRPO 20 | 0.225 (0.206–0.248) | 0% | 0.473 | 0.021 | 0.024 | 0.250 / 0.218 / 0.208 |
+
+SFT+GRPO minus SFT was −0.004 (paired 95% CI −0.015 to +0.007; 13 wins, 16 ties, 19 losses), so GRPO did not
+change the SFT model. SFT+GRPO minus base was +0.124 (CI +0.095 to +0.154; 41/0/7).
+
+**Conclusion:** the gain comes from SFT. A short GRPO run neither helps nor harms. The real bottleneck is
+**conflict detection**: every model scores about 0.02 on conflict identification, because the model can't tell
+which instructions are about the same topic and scope. More RL steps with the same setup are unlikely to fix this.
+
+**Next (proposed):** teach detection explicitly. Make the SFT answer start with a short worked step (group
+instruction IDs by topic and scope, then mark the clashing groups), followed by the JSON. The verifier reads the
+last JSON object, so the worked step does not affect scoring. Use more SFT data (2,000–3,000 scenarios, 2 epochs),
+then re-run the 48-scenario check.
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
