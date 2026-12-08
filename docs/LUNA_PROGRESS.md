@@ -195,6 +195,45 @@ instruction IDs by topic and scope, then mark the clashing groups), followed by 
 last JSON object, so the worked step does not affect scoring. Use more SFT data (2,000–3,000 scenarios, 2 epochs),
 then re-run the 48-scenario check.
 
+### Step-by-step SFT: the detection bottleneck fixed (R3)
+
+**Training** (8 December, commit `5efd424`, `configs/sft_4060_stepwise.yaml`, run offline with `HF_HUB_OFFLINE=1`):
+- Each answer writes out its working (topics → clashes → winners) and then the exact JSON.
+- 2,400 train / 60 val scenarios, 2 epochs, 600 steps, 3 h 39 min, exit code 0.
+- The dry run dropped no records; the longest sequence was about 4,100 tokens.
+- Training loss went 0.744 → 0.007. Validation loss went 0.076 → 0.0138, best at step 400; it was flat after that, with slight overfitting.
+- The adapter is in `conflictbench-grpo-output/sft_4060_stepwise/final`.
+
+**Evaluation:** the same 48 scenarios, the pinned `ff4bd77` evaluator, identical data and selection hashes, greedy decoding,
+`--max-new-tokens 2048`. Every answer reached `Final answer:`, so none were truncated.
+
+| Model | Composite (95% CI) | Format fail | Final state | Conflict ID | No contradictions | D1 / D2 / D3 | Exact solves |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| Base | 0.101 (0.079–0.123) | 31.3% | 0.225 | 0.000 | 0.000 | 0.137 / 0.114 / 0.052 | 0 |
+| SFT (JSON only) | 0.229 (0.209–0.253) | 0% | 0.487 | 0.021 | 0.016 | 0.263 / 0.221 / 0.204 | 0 |
+| SFT + GRPO 20 | 0.225 (0.206–0.248) | 0% | 0.473 | 0.021 | 0.024 | 0.250 / 0.218 / 0.208 | 0 |
+| **Step-by-step SFT** | **0.660 (0.611–0.709)** | **0%** | **0.696** | **0.427** | **0.875** | **0.638 / 0.690 / 0.652** | **2** |
+
+Paired differences (95% paired bootstrap, seed 0):
+- versus base: +0.559 (+0.512 to +0.608), winning all 48 scenarios;
+- versus JSON-only SFT: +0.431 (+0.376 to +0.486), 47 wins and 1 loss;
+- versus SFT+GRPO: +0.435 (+0.382 to +0.491), 47 wins and 1 loss.
+
+**Conclusion:** writing out the working fixes conflict detection, which goes from 0.02 to 0.43. Quality no longer drops
+with difficulty. Remaining gap: only about 43% of conflicts are identified correctly, and 2 of 48 are solved exactly.
+
+**Caveats:**
+- These are validation scenarios, not the fixed held-out test set.
+- The scenarios are v2-generated, while SFT trained on v3 train-split phrasings.
+- One greedy sample per scenario.
+
+**Next:**
+1. GRPO from this adapter. It needs a completion limit of about 2,048 tokens, which is tight on 8 GB.
+2. Or a larger or longer step-by-step SFT.
+3. Then the one-time held-out `data/test_v1.jsonl` evaluation of the best adapter.
+
+Evidence: `dist/sft/sft_4060_stepwise/`, `dist/3b-trial-comparison-v2-48/sft_stepwise_48/`.
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
