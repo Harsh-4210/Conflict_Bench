@@ -1,0 +1,44 @@
+# GRPO on the RTX 4060 (8 GB), starting from the step-by-step SFT adapter.
+# Answers are long (worked steps + JSON), so this run trains on difficulty 1-2 only:
+# their step-by-step answers are at most ~1,240 tokens and prompts at most ~1,880 tokens.
+# Run (offline):  python -m training.train_grpo --config configs/grpo_4060_stepwise.yaml
+run_name: grpo_4060_stepwise
+output_dir: conflictbench-grpo-output/grpo_4060_stepwise
+results_dir: dist/3b-grpo-stepwise
+seed: 4242
+init_adapter: conflictbench-grpo-output/sft_4060_stepwise/final
+
+model: unsloth/Qwen2.5-3B-Instruct-bnb-4bit
+max_seq_length: 3584
+load_in_4bit: true
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+train_size: 240
+val_size: 4
+train_difficulty_mix: {1: 0.5, 2: 0.5}
+val_difficulty_mix: {1: 0.5, 2: 0.5}
+max_prompt_tokens: 2048
+max_completion_tokens: 1536     # 2048 + 1536 = 3584 = max_seq_length
+
+learning_rate: 1.0e-5           # 2x the earlier runs: 5e-6 barely moved the SFT model in 20 steps
+warmup_steps: 5
+lr_scheduler_type: cosine
+weight_decay: 0.0
+beta: 0.0                       # with LoRA the KL reference is the base model, not the SFT start point
+num_generations: 4
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 4
+temperature: 0.9
+top_p: 0.95
+
+epochs: 1.0
+max_steps: 60
+logging_steps: 1
+eval_steps: 20
+save_steps: 20
+save_total_limit: 3
+report_to: none
+hub_repo: null
