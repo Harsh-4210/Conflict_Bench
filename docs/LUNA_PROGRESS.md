@@ -234,6 +234,32 @@ with difficulty. Remaining gap: only about 43% of conflicts are identified corre
 
 Evidence: `dist/sft/sft_4060_stepwise/`, `dist/3b-trial-comparison-v2-48/sft_stepwise_48/`.
 
+### GRPO from the step-by-step adapter: 60 steps (R3)
+
+The run used `configs/grpo_4060_stepwise.yaml` (commit after `8f3505b`, offline):
+- init from `sft_4060_stepwise/final`, difficulty 1–2, completions up to 1,536 tokens;
+- lr 1e-5, beta 0, 60 steps (1 prompt × 4 generations per step);
+- about 1 h 15 min, exit code 0, no clipped completions.
+
+It fit in 8 GB, using about 3.5 GB during generation.
+
+| Window | Mean training reward | Conflict-ID reward |
+| --- | ---: | ---: |
+| Steps 1–20 | 0.709 | 0.469 |
+| Steps 21–40 | 0.635 | 0.373 |
+| Steps 41–60 | 0.704 | 0.473 |
+
+Validation reward (4 scenarios) was 0.506 at step 20, 0.604 at step 40 and 0.681 at step 60. The final
+validation pass gave 0.569; it is sampled, so it varies run to run.
+
+**The pre-agreed gate was not met:** the last 20 steps had to beat the first 20 by ≥ 0.02 and the final
+validation had to be ≥ 0.62. The change was −0.005 and the final validation was 0.569. The 48-scenario
+test was therefore not run, and Harsh's decision is awaited. Gate output: `dist/3b-grpo-stepwise/gate.txt`.
+
+**Reading:** this is the second GRPO run that leaves an SFT model unchanged. On this 8 GB setup
+(1 prompt per step, 4 samples), the reward signal per step is too noisy for 60 steps to move the policy.
+SFT data quality has been the effective lever.
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from
