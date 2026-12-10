@@ -28,7 +28,9 @@ from verifier import score
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "test_v1.jsonl"
 RESULTS = ROOT / "results"
-SAVED = sorted(p.parent.name[: -len("__test_v1")] for p in RESULTS.glob("*__test_v1/summary.json"))
+# Baseline strategies only; model runs (backend "model", e.g. qwen3b_sft_stepwise__test_v1) are not re-scorable here.
+SAVED = sorted(p.parent.name[: -len("__test_v1")] for p in RESULTS.glob("*__test_v1/summary.json")
+               if json.loads(p.read_text(encoding="utf-8")).get("backend") != "model")
 SAVED_MULTISTEP = sorted(p.parent.name[len("multistep_"):] for p in RESULTS.glob("multistep_*/summary.json"))
 
 

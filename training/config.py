@@ -59,7 +59,7 @@ def _default_targets() -> List[str]:
 
 # How the SFT assistant answer is written (training/sft.py): "json" = the compact answer JSON only;
 # "stepwise" = plain-text worked steps (topics, clashes, winners), then "Final answer:" and the same JSON.
-SFT_TARGET_STYLES = ("json", "stepwise")
+SFT_TARGET_STYLES = ("json", "stepwise", "stepwise_v2")
 
 
 @dataclass
@@ -290,7 +290,9 @@ class SFTTrainConfig:
     max_prompt_tokens: int = 2560              # TOKENS of the chat-templated prompt (generation prompt included)
     max_target_tokens: int = 768               # TOKENS of the assistant answer (end-of-turn marker included)
     packing: bool = False                      # must stay false: the collator pads one example per row
-    target_style: str = "json"                 # "json" (answer JSON only) | "stepwise" (worked steps, then JSON)
+    target_style: str = "json"                 # "json" | "stepwise" | "stepwise_v2" (evidence-first Winners lines)
+    twin_rate: float = 0.0                     # TRAIN only: P(a kept scenario also gets a twin whose one clash flips)
+    drills_per_scenario: int = 0               # TRAIN only: up to N short who-wins drills per kept scenario
 
     # --- optimisation ------------------------------------------------------
     learning_rate: float = 2e-4
@@ -367,6 +369,10 @@ def sft_validation_problems(c: SFTTrainConfig) -> List[str]:
                              "one scenario attend to another)")
     need(isinstance(c.target_style, str) and c.target_style in SFT_TARGET_STYLES,
          f"target_style must be one of {', '.join(SFT_TARGET_STYLES)}")
+    need(_is_num(c.twin_rate) and 0.0 <= c.twin_rate <= 1.0, "twin_rate must be in [0, 1]")
+    need(_is_int(c.drills_per_scenario) and c.drills_per_scenario >= 0, "drills_per_scenario must be an integer >= 0")
+    need((c.twin_rate == 0 and c.drills_per_scenario == 0) or c.target_style == "stepwise_v2",
+         "twin_rate and drills_per_scenario need target_style: stepwise_v2")
 
     need(_is_num(c.learning_rate) and c.learning_rate > 0, "learning_rate must be > 0")
     need(_is_int(c.warmup_steps) and c.warmup_steps >= 0, "warmup_steps must be an integer >= 0")

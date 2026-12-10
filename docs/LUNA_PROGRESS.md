@@ -260,6 +260,40 @@ test was therefore not run, and Harsh's decision is awaited. Gate output: `dist/
 (1 prompt per step, 4 samples), the reward signal per step is too noisy for 60 steps to move the policy.
 SFT data quality has been the effective lever.
 
+### Held-out test_v1 result: base vs step-by-step SFT (R3)
+
+Both models were scored on all 600 scenarios of `data/test_v1.jsonl` (`scripts/evaluate.py --resume`,
+greedy, max 2,048 new tokens, max 3,072 prompt tokens, code at `69e1f56`, scorer `49b71fac…`).
+The runs were interrupted once by a planned Windows Update restart on 10 Dec. They were also stopped
+each day from 11:55 to 13:15 IST, which kept the GPU free for another project. Each time, the run resumed from
+its journal. Results: `results/qwen3b_sft_stepwise__test_v1/`, `results/qwen3b_base__test_v1/`.
+
+| Run | Composite | 95% CI | D1 | D2 | D3 | Parse fail |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Base Qwen2.5-3B-Instruct (4-bit) | 0.106 | 0.099–0.114 | 0.152 | 0.099 | 0.068 | 0.323 |
+| Step-by-step SFT adapter | **0.682** | 0.672–0.696 | 0.695 | 0.691 | 0.662 | 0.000 |
+
+Paired difference (SFT − base, same 600 scenarios): **+0.576** (bootstrap 95% CI 0.562–0.589); SFT is
+higher on 597 of 600 scenarios. Reference rows on the same data: `latest_wins` 0.730, `oracle_lookup`
+0.808, `keyword_restrictive_v2` 0.669, `follow_all` 0.189. **SFT does not beat the `latest_wins`
+heuristic.** The base model fails mainly on format (32% unparseable) and on finding conflicts (0.013).
+
+**Weak spot (from the SFT completions):** conflicting pairs are found well (precision 0.94, recall 0.92).
+The winner of each clash, however, is right only about half the time for every method: tier 0.51,
+time 0.50, delegation 0.50, rule 0.46. test_v1 has no escalation cases, so the model never escalating is correct.
+The v1 step-by-step target names the winner first and justifies it afterwards. The model learned that
+form without the rank lookup behind it.
+
+**Provenance note:** both summaries record `git_dirty: true`. Inside the container, git reports CRLF-only
+differences, because the host uses `core.autocrlf=true`. The evaluated code equals `69e1f56`. The dirty
+check should be fixed to ignore line-ending-only changes.
+
+**Prepared, not trained:** `target_style: stepwise_v2` (evidence first, winner last), plus contrast "twin"
+scenarios with one fact swapped so the winner flips (`training/contrast.py`) and per-clash drills. The config is
+`configs/sft_4060_stepwise_v2.yaml`. The dry run produced 1,600 scenarios, 948 twins and 1,600 drills, with 0 dropped, about 1,037
+optimiser steps and about 5 h. Plan: first a 48-scenario validation with `--max-new-tokens 2560`. A new
+test_v1 run follows only if that validation beats 0.730. Training waits for Harsh's go-ahead.
+
 ## User verification and test correction
 
 Harsh reported **630 passed, 1 skipped, and 1 warning in 27.52 seconds** from

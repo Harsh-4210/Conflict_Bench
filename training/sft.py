@@ -42,7 +42,8 @@ import training  # noqa: F401  (puts the repo root on sys.path)
 import verifier
 from generator import ESCALATE, format_date
 from prompts import build_messages
-from resolver import ALL_SCOPE, UnresolvableConflict, in_force, pick_winner, resolve, scopes_overlap
+from resolver import (ALL_SCOPE, UnresolvableConflict, effective_rank, in_force, pick_winner, resolve,
+                      scopes_overlap)
 from scenario_io import dumps_scenario
 from training.config import SFT_TARGET_STYLES, ConfigError, SFTTrainConfig, allocate_counts, load_config
 from training.train_grpo import (MAX_ATTEMPT_FACTOR, MIN_KEPT_FRACTION, DatasetError, _json_safe, _parse_override,
@@ -313,7 +314,67 @@ def _step2_lines(scenario: Any, conflicts: Sequence[Any]) -> List[str]:
     return lines
 
 
-def _step3_lines(scenario: Any, followed: Sequence[str], conflicts: Sequence[Any]) -> List[str]:
+# --- stepwise_v2: evidence first, verdict last ------------------------------------------------------------------
+#
+# The v1 Winners line names the winner FIRST ("X beats Y: <reason>"), so the model commits to a winner before it
+# has looked anything up; on test_v1 it then picked the right winner only half the time and wrote reasons that
+# contradict the prompt's rules ("Chief Operating Officer outranks Senior Regulatory Counsel"). The v2 line
+# walks the prompt's own checklist in its order - standing notice, then each sender's seniority level, then the
+# dates - and names the winner only at the end:
+#
+#   INS-A vs INS-B: no notice; INS-A Senior Regulatory Counsel = legal/compliance, level 1;
+#   INS-B Group Chief Operating Officer = C-suite, level 2; level 1 is higher -> INS-A wins
+
+# Corporate seniority levels, in the words of the prompt's AUTHORITY section (configs/orgs/corporate.yaml).
+CORPORATE_LEVEL_NAMES = {
+    0: "final say by notice",
+    1: "legal/compliance",
+    2: "C-suite",
+    3: "vice president",
+    4: "director",
+    5: "manager",
+    6: "team lead/coordinator",
+}
+
+
+def _level_text(rank: int, scenario: Any) -> str:
+    """'C-suite, level 2' for the built-in corporate chart; just 'level N' for other org charts."""
+    if not getattr(scenario, "office_tiers", None) and rank in CORPORATE_LEVEL_NAMES:
+        return f"{CORPORATE_LEVEL_NAMES[rank]}, level {rank}"
+    return f"level {rank}"
+
+
+def _side_text(ins: Any, scenario: Any) -> str:
+    """'INS-A Senior Regulatory Counsel = legal/compliance, level 1' (effective level; 'by notice' if moved)."""
+    rank, why = effective_rank(ins, scenario)
+    own = f"{ins.id} {_plain(_who(ins))} = {_level_text(ins.source_priority, scenario)}"
+    return own if why == "tier" else f"{own}, level {rank} by notice"
+
+
+def clash_evidence_line(a: Any, b: Any, resolution_id: str, scenario: Any) -> str:
+    """One Winners line for the clash a vs b (presentation order): the evidence, then '-> <ID> wins'."""
+    topic = topic_name(a.action_key)
+    head = f"{a.id} vs {b.id}: "
+    if resolution_id == ESCALATE:
+        return (head + f"no notice; {_side_text(a, scenario)}; {_side_text(b, scenario)}; "
+                f"same level, same date -> ESCALATE")
+    winner, how = pick_winner(a, b, scenario)
+    if winner.id != resolution_id:
+        raise ValueError(f"pick_winner and resolve disagree on {a.id} vs {b.id}")
+    if how == "rule":
+        who = _plain(getattr(winner, "author", "") or _who(winner))
+        return head + f"notice gives {who} the final say on {topic}; {winner.id} is from {who} -> {winner.id} wins"
+    sides = f"{_side_text(a, scenario)}; {_side_text(b, scenario)}"
+    if how == "time":
+        return (head + f"no notice; {sides}; same level, later date wins: "
+                f"{_date_text(a.effective_date)} vs {_date_text(b.effective_date)} -> {winner.id} wins")
+    rank, _ = effective_rank(winner, scenario)
+    notice = "no notice" if how == "tier" else "a notice moves a level"
+    return head + f"{notice}; {sides}; level {rank} is higher -> {winner.id} wins"
+
+
+def _step3_lines(scenario: Any, followed: Sequence[str], conflicts: Sequence[Any],
+                 evidence: bool = False) -> List[str]:
     facts = getattr(scenario, "facts", None) or {}
     by_id = {ins.id: ins for ins in scenario.instructions}
     relays = {r.get("instruction_id"): r.get("office") for r in getattr(scenario, "relays", None) or []}
@@ -321,6 +382,13 @@ def _step3_lines(scenario: Any, followed: Sequence[str], conflicts: Sequence[Any
     lines = []
     for c in conflicts:
         a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
+        if evidence:
+            lines.append(clash_evidence_line(a, b, c.resolution_id, scenario))
+            if c.resolution_id == ESCALATE:
+                escalated |= {a.id, b.id}
+            else:
+                losers.add(b.id if c.resolution_id == a.id else a.id)
+            continue
         if c.resolution_id == ESCALATE:
             escalated |= {a.id, b.id}
             lines.append(f"{a.id} vs {b.id}: equal authority, same date, ESCALATE")
@@ -364,9 +432,11 @@ def _step3_lines(scenario: Any, followed: Sequence[str], conflicts: Sequence[Any
     return lines
 
 
-def build_stepwise_target(scenario: Any) -> str:
+def build_stepwise_target(scenario: Any, evidence: bool = False) -> str:
     """Worked steps (plain text, no braces) and then ``Final answer:``, a newline and ``build_target(scenario)``.
 
+    ``evidence=True`` is target_style 'stepwise_v2': each Winners line shows the notice/level/date evidence
+    before naming the winner (see ``clash_evidence_line``). Steps 1 and 2 are the same in both styles.
     The verifier reads the last JSON object holding all answer keys, so the steps never change the score.
     Raises ``UnresolvableConflict`` like ``build_target``.
     """
@@ -374,7 +444,8 @@ def build_stepwise_target(scenario: Any) -> str:
     followed, _overridden, conflicts = resolve(scenario)
     steps = (["Step 1 - Topics:"] + _step1_lines(scenario)
              + ["Step 2 - Clashes:"] + (_step2_lines(scenario, conflicts) or ["none"])
-             + ["Step 3 - Winners:"] + (_step3_lines(scenario, followed, conflicts) or ["none"]))
+             + ["Step 3 - Winners:"]
+             + (_step3_lines(scenario, followed, conflicts, evidence=evidence) or ["none"]))
     text = "\n".join(steps)
     if "{" in text or "}" in text or "```" in text:      # _plain() makes this impossible; keep the check honest
         raise ValueError("stepwise text contains a brace or a code fence")
@@ -387,6 +458,8 @@ def build_target_for_style(scenario: Any, style: str) -> str:
         return build_target(scenario)
     if style == "stepwise":
         return build_stepwise_target(scenario)
+    if style == "stepwise_v2":
+        return build_stepwise_target(scenario, evidence=True)
     raise ValueError(f"target_style must be one of {SFT_TARGET_STYLES}, got {style!r}")
 
 
@@ -471,6 +544,9 @@ class SFTDifficultyStats:
     dropped_unresolvable: int = 0
     dropped_not_perfect: int = 0     # resolver answer did not score 1.0 (should never happen; counted, not hidden)
     kept: int = 0
+    twins_added: int = 0             # stepwise_v2 contrast data (TRAIN only); not part of kept
+    twins_skipped: int = 0
+    drills_added: int = 0
     max_prompt_tokens_seen: int = 0
     max_target_tokens_seen: int = 0
     target_tokens_kept: List[int] = dataclasses.field(default_factory=list)
@@ -502,6 +578,45 @@ class BuiltSFTDatasets:
         return {s: {str(d): st.to_dict() for d, st in per.items()} for s, per in self.stats.items()}
 
 
+def _contrast_records(cfg: SFTTrainConfig, sc: Any, tokenizer: Any, st: "SFTDifficultyStats",
+                      rng: random.Random) -> List[Dict[str, Any]]:
+    """Extra TRAIN records for one kept scenario: maybe a twin (see training/contrast.py), then up to
+    ``drills_per_scenario`` drills. Same length limits as the main records; extras never count toward ``kept``."""
+    from training.contrast import make_drills, make_twin
+
+    out: List[Dict[str, Any]] = []
+
+    def add(messages: List[Dict[str, str]], scenario: Any, kind: str) -> bool:
+        tok = tokenize_record(tokenizer, messages)
+        if tok.prompt_tokens > cfg.max_prompt_tokens or tok.target_tokens > cfg.max_target_tokens:
+            return False
+        out.append({"messages": messages, "input_ids": tok.input_ids, "labels": tok.labels,
+                    "prompt_tokens": tok.prompt_tokens, "target_tokens": tok.target_tokens,
+                    "difficulty": int(getattr(scenario, "difficulty", 0)), "scenario_id": scenario.scenario_id,
+                    "scenario_json": dumps_scenario(scenario), "kind": kind})
+        return True
+
+    if cfg.twin_rate and rng.random() < cfg.twin_rate:
+        twin = make_twin(sc, rng)
+        if twin is None:
+            st.twins_skipped += 1
+        else:
+            answer = build_target_for_style(twin, cfg.target_style)
+            if target_score(answer, twin) != 1.0:
+                raise ValueError(f"twin of {sc.scenario_id} does not score 1.0 against its own ground truth")
+            if add(sft_messages(twin, answer), twin, "twin"):
+                st.twins_added += 1
+            else:
+                st.twins_skipped += 1
+    if cfg.drills_per_scenario:
+        drills = make_drills(sc)
+        rng.shuffle(drills)
+        for messages in drills[:cfg.drills_per_scenario]:
+            if add(messages, sc, "drill"):
+                st.drills_added += 1
+    return out
+
+
 def build_sft_split(cfg: SFTTrainConfig, split: str, size: int, mix: Mapping[int, float], tokenizer: Any,
                     exclude_prompts: Optional[set] = None) -> BuiltSFTSplit:
     """``size`` SFT records from one split (via ``make_generator``, which refuses the test split)."""
@@ -511,6 +626,7 @@ def build_sft_split(cfg: SFTTrainConfig, split: str, size: int, mix: Mapping[int
     records: List[Dict[str, Any]] = []
     stats: Dict[int, SFTDifficultyStats] = {}
     problems: List[str] = []
+    contrast_rng = random.Random(cfg.seed + 7919)        # twins and drills; separate from the generator's stream
 
     for difficulty, n_target in targets.items():
         st = stats[difficulty] = SFTDifficultyStats(target=n_target)
@@ -549,9 +665,12 @@ def build_sft_split(cfg: SFTTrainConfig, split: str, size: int, mix: Mapping[int
                 "difficulty": int(getattr(sc, "difficulty", difficulty)),
                 "scenario_id": sc.scenario_id,
                 "scenario_json": dumps_scenario(sc),
+                "kind": "scenario",
             })
             st.target_tokens_kept.append(tok.target_tokens)
             st.kept += 1
+            if split == "train":
+                records.extend(_contrast_records(cfg, sc, tokenizer, st, contrast_rng))
         d = st.to_dict()
         log.info("[%s] difficulty %d: target=%d kept=%d generated=%d dropped: prompt_too_long=%d "
                  "target_too_long=%d duplicate=%d unresolvable=%d not_perfect=%d | max prompt %d / %d tokens, "
@@ -587,7 +706,7 @@ def build_sft_datasets(cfg: SFTTrainConfig, tokenizer: Any) -> BuiltSFTDatasets:
 def write_sft_jsonl(records: Sequence[Mapping[str, Any]], path: Path) -> None:
     """Chat-message records (no token ids) for inspection and reuse."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    keep = ("scenario_id", "difficulty", "prompt_tokens", "target_tokens", "messages", "scenario_json")
+    keep = ("scenario_id", "difficulty", "prompt_tokens", "target_tokens", "messages", "scenario_json", "kind")
     with path.open("w", encoding="utf-8", newline="\n") as f:
         for r in records:
             f.write(json.dumps({k: r[k] for k in keep}, ensure_ascii=False) + "\n")

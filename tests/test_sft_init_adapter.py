@@ -34,7 +34,10 @@ def grpo_cfg(**over):
 
 def test_default_is_null_in_every_grpo_config_and_the_dataclass():
     assert TrainConfig().init_adapter is None
+    # Configs named *_stepwise* deliberately start from an SFT adapter (e.g. grpo_4060_stepwise.yaml).
     for path in sorted((ROOT / "configs").glob("grpo_*.yaml")):
+        if "stepwise" in path.stem:
+            continue
         assert load_config(path).init_adapter is None, path
     assert check_init_adapter(grpo_cfg()) is None       # unset: nothing to check, original behaviour
 
