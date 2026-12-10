@@ -12,7 +12,7 @@ license: mit
 
 # ConflictBench — Resolving Conflicting Business Instructions by Authority
 
-> **Status (December 2026)** — The redesigned task and reward are covered by CPU tests. The 0.5B smoke run and two-step 3B pilot saved adapters on an RTX 4060 Laptop GPU. The held-out 3B comparison and historical adapter re-score remain pending. See the [audit findings](#what-we-found-and-fixed) and [run progress](docs/LUNA_PROGRESS.md).
+> **Status (December 2026)** — On the fixed 600-scenario held-out test set, supervised fine-tuning on step-by-step worked answers lifts Qwen2.5-3B-Instruct (4-bit, LoRA) from **0.106 to 0.682**. The simple `latest_wins` rule still scores 0.730, so the model does not yet beat it. The historical hackathon adapter re-score remains pending. See [results so far](#results-so-far) and [run progress](docs/LUNA_PROGRESS.md).
 
 > **Meta × PyTorch × HuggingFace | OpenEnv Hackathon × SCALER School of Technology**
 
@@ -233,8 +233,24 @@ The three `v2`-style rule solvers are generous to the shortcut: they read the hi
 
 ## Results so far
 
-| What | Status |
-|---|---|
+All rows are on the fixed held-out test set `data/test_v1.jsonl` (600 scenarios, 200 per level), scored by the same verifier. Full table: [`results/leaderboard.md`](./results/leaderboard.md).
+
+| Run | Composite | 95% CI | Level 1 | Level 2 | Level 3 | Unparseable |
+|---|---:|---|---:|---:|---:|---:|
+| Qwen2.5-3B-Instruct, 4-bit, no fine-tuning | 0.106 | 0.099–0.114 | 0.152 | 0.099 | 0.068 | 32.3% |
+| Same model + step-by-step SFT LoRA adapter | **0.682** | 0.672–0.696 | 0.695 | 0.691 | 0.662 | 0% |
+| `latest_wins` rule (reference) | 0.730 | 0.720–0.741 | 0.734 | 0.730 | 0.727 | 0% |
+| `oracle_lookup` cheat (reference; is handed the hidden fields) | 0.808 | 0.799–0.819 | 0.822 | 0.799 | 0.804 | 0% |
+
+- **Paired difference (SFT − base, same 600 scenarios):** +0.576 (bootstrap 95% CI 0.562–0.589). The SFT model scores higher on 597 of the 600 scenarios.
+- **Models:** greedy decoding, up to 2,048 new tokens, code at `69e1f56`. Per-scenario answers are in `results/qwen3b_base__test_v1/` and `results/qwen3b_sft_stepwise__test_v1/`.
+- **Training:** the SFT adapter was trained only on generated `train` and `val` split scenarios (config [`configs/sft_4060_stepwise.yaml`](./configs/sft_4060_stepwise.yaml), RTX 4060 Laptop GPU).
+- **What still fails:** the model finds the conflicting pairs well (pair precision 0.94, recall 0.92). It picks the right winner of a clash only about half the time, for every rule type.
+- **GRPO:** two short GRPO runs on top of the SFT adapter did not change it. See [run progress](docs/LUNA_PROGRESS.md).
+
+The hackathon adapter `Harsh-9209/conflictbench-qwen2.5-3b-grpo-lora` was trained on the old task, with the old reward and a prompt that printed the hierarchy. It has not been re-scored on this test set yet. The commands are in [`results/README.md`](./results/README.md).
+
+---|---|
 | Cheat and rule-based baselines on `data/test_v1.jsonl` | Measured; full table in [`results/leaderboard.md`](./results/leaderboard.md) |
 | Qwen2.5-3B-Instruct base model on the new task | Six-scenario validation preflight completed with the 4-bit model. Held-out evaluation pending. |
 | GRPO training on the new task | 0.5B smoke run and 20-step 3B trial completed. [Paired v2 validation](docs/LUNA_PROGRESS.md#paired-v2-validation-comparison-r3) showed fewer format failures. Held-out evaluation pending. |
