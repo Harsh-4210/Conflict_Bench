@@ -1,0 +1,69 @@
+{
+  "run_name": "qwen3b_sft_stepwise__test_v1",
+  "backend": "model",
+  "strategy": null,
+  "model": "unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
+  "adapter": "conflictbench-grpo-output/sft_4060_stepwise/final",
+  "samples": 1,
+  "greedy": true,
+  "temperature": 0.0,
+  "top_p": null,
+  "max_new_tokens": 2048,
+  "max_prompt_tokens": 3072,
+  "seed": 0,
+  "evaluation_schema_version": 2,
+  "task": "single_step",
+  "task_version": "v2",
+  "scorer_files": {
+    "verifier.py": "9aca4edd49ceed32d1bde4de53f4c1790124b5cb62d39f78cbfb599d5fc742ed"
+  },
+  "scorer_sha256": "49b71fac37df1d62199b04ba75d0b7e3f27996a95396082d84641251352e1551",
+  "protocol": {
+    "prompt_sha256": "9d5d22cff19dd6cfc8ce5330170d50bda5491ae55a2f377ffb8414fab3b37a93"
+  },
+  "protocol_sha256": "0507c20688e057dcf445bdd520462edeceb4ce8dc37375e5441963d3e558c54e",
+  "selection_sha256": "49adf8c86c32f22a707d474183644ea813f1eb874ed32bc2af4c9adc5072c6d8",
+  "scored_selection_sha256": "49adf8c86c32f22a707d474183644ea813f1eb874ed32bc2af4c9adc5072c6d8",
+  "data_path": "data/test_v1.jsonl",
+  "data_sha256": "e17169bb9de6bfb760ff23e0551ec170396ce11bd39e8db3ef50090497217b9a",
+  "n_scenarios_in_data": 600,
+  "n_scenarios_selected": 600,
+  "run_status": "complete",
+  "failed_attempts": 0,
+  "abandoned_attempts": 3,
+  "git_commit": "69e1f5603fe201499e4a6b832e8020d942db386c",
+  "git_dirty": true,
+  "timestamp_utc": "2026-12-10T01:17:31+00:00",
+  "n": 600,
+  "n_completions": 600,
+  "skipped_too_long": 0,
+  "composite": {
+    "mean": 0.6824063333333333,
+    "ci95_low": 0.6717890000000006,
+    "ci95_high": 0.6957820000000002,
+    "n_resamples": 1000,
+    "ci_seed": 0
+  },
+  "per_difficulty": {
+    "1": {
+      "mean": 0.6949160000000001,
+      "n": 200
+    },
+    "2": {
+      "mean": 0.6905025,
+      "n": 200
+    },
+    "3": {
+      "mean": 0.6618004999999999,
+      "n": 200
+    }
+  },
+  "per_rubric": {
+    "correct_final_state": 0.7043841666666666,
+    "no_contradictions": 0.9083308333333334,
+    "conflict_identification": 0.4611556666666667,
+    "efficiency": 0.7216199999999999,
+    "format_compliance": 1.0
+  },
+  "parse_failure_rate": 0.0
+}

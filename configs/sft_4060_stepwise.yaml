@@ -1,0 +1,52 @@
+# Supervised warm-start (SFT) with STEP-BY-STEP answers, for the 3B model on an 8 GB RTX 4060.
+# Same as sft_4060.yaml except: the answer shows its working before the JSON (target_style: stepwise),
+# 3x the data, 2 epochs, a different seed, and larger token budgets for the longer answers.
+#   Step 1 - Topics / Step 2 - Clashes / Step 3 - Winners / Final answer: <the exact sft_4060 JSON>
+# The verifier reads the last JSON object, so the steps never change the score.
+# Not yet GPU-validated. Check the datasets first:
+#   python -m training.sft --config configs/sft_4060_stepwise.yaml --dry-run
+run_name: sft_4060_stepwise
+output_dir: conflictbench-grpo-output/sft_4060_stepwise   # git-ignored; the adapter ends up in <output_dir>/final
+results_dir: dist/sft                                     # git-ignored; artefacts and JSONL in dist/sft/sft_4060_stepwise/
+seed: 2042           # not 1042 (sft_4060.yaml) or 42 (grpo_4060.yaml): different scenarios from both
+
+# Model and LoRA: identical to grpo_4060.yaml, so the adapter can be its init_adapter.
+model: unsloth/Qwen2.5-3B-Instruct-bnb-4bit
+max_seq_length: 4224      # max_prompt_tokens + max_target_tokens; the longest measured record is 4,087 tokens
+load_in_4bit: true
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+gradient_checkpointing: true
+
+# Data: 2,400 train scenarios (300 optimiser steps per epoch at 8 per step), 60 val scenarios for eval loss.
+train_size: 2400
+val_size: 60
+train_difficulty_mix: {1: 0.4, 2: 0.4, 3: 0.2}
+val_difficulty_mix: {1: 0.4, 2: 0.4, 3: 0.2}
+target_style: stepwise
+# Qwen2.5 tokens measured offline on 600 train-split scenarios per level with this seed (chat template included):
+#   prompt   p95/max  1,296/1,388 | 1,728/1,798 | 2,275/2,407   (levels 1 | 2 | 3)
+#   answer   p95/max    650/765   | 1,124/1,219 | 1,636/1,735   (stepwise text + JSON + end-of-turn)
+#   prompt + answer max  2,152 | 2,975 | 4,087
+max_prompt_tokens: 2432      # level-3 max 2,407 + headroom
+max_target_tokens: 1792      # level-3 max 1,735 + headroom: no level-3 answer is dropped for length
+packing: false
+
+learning_rate: 2.0e-4
+warmup_steps: 15
+lr_scheduler_type: cosine
+weight_decay: 0.0
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+epochs: 2.0          # 600 optimiser steps
+max_steps: -1
+
+logging_steps: 10
+eval_steps: 50
+save_steps: 50
+save_total_limit: 2
+report_to: none
+hub_repo: null

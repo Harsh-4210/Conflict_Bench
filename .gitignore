@@ -25,3 +25,8 @@ checkpoint-*/
 ehthumbs.db
 Thumbs.db
 .env
+# Benchmark exports (private/ holds the answers; never commit)
+dist/
+
+# Unsloth writes compiled kernels into the working directory
+unsloth_compiled_cache/

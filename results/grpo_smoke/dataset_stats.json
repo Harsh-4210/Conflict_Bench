@@ -1,0 +1,22 @@
+{
+  "train": {
+    "1": {
+      "target": 20,
+      "generated": 20,
+      "dropped_too_long": 0,
+      "dropped_duplicate": 0,
+      "kept": 20,
+      "max_tokens_seen": 1274
+    }
+  },
+  "val": {
+    "1": {
+      "target": 4,
+      "generated": 4,
+      "dropped_too_long": 0,
+      "dropped_duplicate": 0,
+      "kept": 4,
+      "max_tokens_seen": 1283
+    }
+  }
+}

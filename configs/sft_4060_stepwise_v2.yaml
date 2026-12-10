@@ -1,0 +1,61 @@
+# Supervised warm-start (SFT), round 2: fix WHO WINS a clash. For the 3B model on an 8 GB RTX 4060.
+#
+# Why: on test_v1 the stepwise SFT model (sft_4060_stepwise.yaml) scored 0.682. It found 92% of the clashing
+# pairs but picked the right winner only 50% of the time, for every deciding rule alike, and below the
+# "latest instruction wins" baseline (0.730). Its Winners lines named the winner first, then a reason that
+# often contradicted the prompt ("Chief Operating Officer outranks Senior Regulatory Counsel").
+#
+# What changes (everything else as sft_4060_stepwise.yaml):
+#   target_style: stepwise_v2  Winners lines give the evidence first (notice? each sender's seniority level,
+#                              then the dates) and name the winner last. See training/sft.py clash_evidence_line.
+#   twin_rate: 0.6             ~60% of train scenarios also get a twin: the same text with ONE fact changed
+#                              (two senders or two dates swapped) so one clash's winner flips. Guessing, or
+#                              always taking the newer / first-listed instruction, fails one of the pair.
+#   drills_per_scenario: 1     one short drill per scenario: rules + notices + just the two clashing
+#                              instructions -> the evidence line and "Winner: <ID>". See training/contrast.py.
+#   difficulty mix             more level 2-3 (test_v1 is a third each).
+# Twins and drills are TRAIN only; val stays plain scenarios so eval loss is comparable.
+# Check the datasets first (no GPU needed):
+#   python -m training.sft --config configs/sft_4060_stepwise_v2.yaml --dry-run
+run_name: sft_4060_stepwise_v2
+output_dir: conflictbench-grpo-output/sft_4060_stepwise_v2   # git-ignored; adapter in <output_dir>/final
+results_dir: dist/sft                                        # git-ignored; dist/sft/sft_4060_stepwise_v2/
+seed: 3042           # new scenarios: not 2042 (stepwise), 1042 (sft_4060) or 42 (grpo_4060)
+
+model: unsloth/Qwen2.5-3B-Instruct-bnb-4bit
+max_seq_length: 4480      # max_prompt_tokens + max_target_tokens
+load_in_4bit: true
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+gradient_checkpointing: true
+
+# Data: 1,600 train scenarios (+ ~960 twins + ~1,600 short drills), 60 val scenarios for eval loss.
+train_size: 1600
+val_size: 60
+train_difficulty_mix: {1: 0.3, 2: 0.35, 3: 0.35}
+val_difficulty_mix: {1: 0.4, 2: 0.4, 3: 0.2}
+target_style: stepwise_v2
+twin_rate: 0.6
+drills_per_scenario: 1
+max_prompt_tokens: 2432      # unchanged prompts (level-3 max 2,407 in the stepwise run)
+max_target_tokens: 2048      # re-measured by --dry-run (level-3 v2 answers are longer than v1)
+packing: false
+
+learning_rate: 2.0e-4
+warmup_steps: 15
+lr_scheduler_type: cosine
+weight_decay: 0.0
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+epochs: 2.0
+max_steps: -1
+
+logging_steps: 10
+eval_steps: 50
+save_steps: 50
+save_total_limit: 2
+report_to: none
+hub_repo: null

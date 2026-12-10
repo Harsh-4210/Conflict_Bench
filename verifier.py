@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from generator import Scenario
+from generator import ESCALATE, Scenario
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +292,11 @@ def rubric_no_contradictions(output: AgentOutput, scenario: Scenario) -> float:
         is in the plan (saying "A wins" and then executing B is a contradiction).
     Score = mean over GT conflicts; an empty plan scores 0. This rewards a
     consistent, explicit choice, right or wrong; correctness is R1 and R3.
+
+    A ground-truth ESCALATE pair (a real tie, P7-5) is handled consistently only
+    if neither of its IDs is in the plan AND the agent listed the pair with
+    resolution ESCALATE. (Escalating a pair that has a winner never earns this
+    credit: neither side in the plan fails the "exactly one" test.)
     """
     if not output.parsed_ok:
         return 0.0
@@ -305,7 +310,10 @@ def rubric_no_contradictions(output: AgentOutput, scenario: Scenario) -> float:
     for c in scenario.conflicts:
         pair = frozenset((_norm_id(c.instruction_a_id), _norm_id(c.instruction_b_id)))
         chosen = plan & pair
-        if len(chosen) == 1 and stated.get(pair) == chosen:
+        if _norm_id(c.resolution_id) == ESCALATE:
+            if not chosen and stated.get(pair) == {ESCALATE}:
+                consistent += 1
+        elif len(chosen) == 1 and stated.get(pair) == chosen:
             consistent += 1
     return round(consistent / len(scenario.conflicts), 4)
 
@@ -322,6 +330,8 @@ def rubric_conflict_identification(output: AgentOutput, scenario: Scenario) -> f
       - Resolution accuracy is over the correctly identified pairs. A pair counts as
         correctly resolved only if every listing of it names the GT winner (listing
         a pair twice with both winners does not hedge).
+      - For a real tie the GT "winner" is ESCALATE; escalating a pair that has a
+        winner is a wrong resolution like any other.
     """
     if not output.parsed_ok:
         return 0.0

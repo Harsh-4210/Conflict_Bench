@@ -18,8 +18,10 @@ import uuid
 import pytest
 
 from generator import (
+    CLAIM_TEMPLATES,
     CONFLICT_TYPE_LABELS,
     DIFFICULTY_LEVELS,
+    ESCALATE,
     MAX_DIFFICULTY,
     OFFICE_TITLES,
     PROMPT_CONFLICT_TYPES,
@@ -27,6 +29,7 @@ from generator import (
     SPLITS,
     V2_COMPANIES,
     V2_CONFLICT_TYPES,
+    V2_EXTENDED_TOPICS,
     V2_TOPICS,
     GeneratorConfig,
     Instruction,
@@ -36,7 +39,7 @@ from generator import (
     format_date,
     split_pool,
 )
-from resolver import pick_winner, scopes_overlap
+from resolver import UnresolvableConflict, effective_rank, pick_winner, scopes_overlap
 from scenario_io import dumps_scenario, loads_scenario
 from verifier import score
 
@@ -260,16 +263,31 @@ def test_no_ties_over_5000_scenarios():
     assert n == expected > 0   # every conflict of every scenario was checked
 
 
-def test_v2_every_conflict_is_decidable_over_5000_scenarios():
-    """v2: equal authority is allowed, but then the dates always differ (never a real tie)."""
-    gen = ScenarioGenerator(seed=2024)
-    n = 0
+@pytest.mark.parametrize("config,tie_share", [
+    (GeneratorConfig(), (0.0, 0.0)),
+    (GeneratorConfig.phase7_config(), (0.03, 0.12)),   # p_escalate = 0.07
+], ids=["default", "escalation"])
+def test_v2_every_conflict_is_decidable_over_5000_scenarios(config, tie_share):
+    """
+    v2/v3: equal authority is allowed, but then the dates differ. The only real ties
+    are the escalated pairs (P7-5, opt-in): equal rank, same date, resolution ESCALATE.
+    """
+    gen = ScenarioGenerator(seed=2024, config=config)
+    n = escalated = 0
     for i in range(5000):
         sc = gen.generate(difficulty=(i % 3) + 1)
         assert len(sc.conflicts) == 2 * ((i % 3) + 1)
         by_id = {ins.id: ins for ins in sc.instructions}
         for c in sc.conflicts:
             a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
+            if c.resolution_id == ESCALATE:
+                with pytest.raises(UnresolvableConflict):
+                    pick_winner(a, b, sc)
+                assert effective_rank(a, sc)[0] == effective_rank(b, sc)[0]
+                assert a.effective_date == b.effective_date and a.source != b.source
+                assert not {a.id, b.id} & set(sc.ground_truth_followed + sc.ground_truth_overridden)
+                escalated += 1
+                continue
             winner, how = pick_winner(a, b, sc)   # raises UnresolvableConflict on a tie
             assert winner.id == c.resolution_id
             if how == "time":
@@ -278,6 +296,7 @@ def test_v2_every_conflict_is_decidable_over_5000_scenarios():
             assert c.resolution_id in sc.ground_truth_followed
             n += 1
     assert n > 0
+    assert tie_share[0] <= escalated / (n + escalated) <= tie_share[1]
 
 
 def test_every_template_pair_can_avoid_a_tie():
@@ -383,11 +402,15 @@ def test_conflict_counts_per_difficulty(config):
 # Phase 3 (v2)
 # ===========================================================================
 
-def test_default_config_is_the_v2_task():
+def test_default_config_is_the_v3_task():
+    """Default: extra variety on (v3); spoofing and escalation are opt-in; corporate org."""
     gen = ScenarioGenerator(seed=0)
     assert gen.config == GeneratorConfig() and not gen.config.legacy
+    assert gen.config.extra_variety and not gen.config.spoofed_authority and not gen.config.escalation
     sc = gen.generate(2)
-    assert sc.generator_version == "v2" and sc.split == "train"
+    assert sc.generator_version == "v3" and sc.split == "train" and sc.org == "corporate"
+    assert not sc.escalation and not sc.relays and not any(i.claimed_office for i in sc.instructions)
+    assert ScenarioGenerator(seed=0, config=GeneratorConfig.phase3_config()).generate(2).generator_version == "v2"
 
 
 @pytest.mark.parametrize("bad", [
@@ -424,6 +447,8 @@ def test_restrictive_side_wins_about_half_of_5000_conflicts():
         for c in sc.conflicts:
             a, b = by_id[c.instruction_a_id], by_id[c.instruction_b_id]
             assert {a.polarity, b.polarity} == {"restrictive", "permissive"}
+            if c.resolution_id == ESCALATE:
+                continue  # a real tie has no winning side
             wins += by_id[c.resolution_id].polarity == "restrictive"
             total += 1
     assert 0.45 <= wins / total <= 0.55, wins / total
@@ -437,7 +462,7 @@ def test_both_sides_of_every_topic_come_from_every_tier():
         for ins in gen.generate(1 + i % 3).instructions:
             if ins.polarity:
                 tiers.setdefault((ins.action_key, ins.polarity), set()).add(ins.source_priority)
-    for key in V2_TOPICS:
+    for key in V2_EXTENDED_TOPICS:
         for side in ("restrictive", "permissive"):
             assert {1, 2} <= tiers[(key, side)] and max(tiers[(key, side)]) >= 5, (key, side)
 
@@ -508,7 +533,8 @@ def test_hidden_hierarchy_prompt_has_no_tier_list():
     for i in range(100):
         sc = gen.generate(1 + i % 3)
         assert not _TIER_LINE.search(sc.prompt)
-        assert "Regulatory Affairs, " not in sc.prompt and "lower number" not in sc.prompt.lower()
+        assert "Legal & Compliance, Regulatory Affairs" not in sc.prompt
+        assert "lower number" not in sc.prompt.lower()
 
 
 def test_shown_hierarchy_prompt_prints_the_tiers():
@@ -547,7 +573,7 @@ def test_every_title_belongs_to_one_office():
 
 def _all_rules_off(**kw):
     return GeneratorConfig(scoped_authority=False, delegation=False, time_supersession=False,
-                           conditionals=False, chains=False, **kw)
+                           conditionals=False, chains=False, spoofed_authority=False, escalation=False, **kw)
 
 
 def test_each_rule_appears_with_its_flag_on():
@@ -617,7 +643,8 @@ def test_restrictive_win_rate_knob():
     for _ in range(100):
         sc = gen.generate(2)
         by_id = {ins.id: ins for ins in sc.instructions}
-        assert all(by_id[c.resolution_id].polarity == "restrictive" for c in sc.conflicts)
+        assert all(by_id[c.resolution_id].polarity == "restrictive" for c in sc.conflicts
+                   if c.resolution_id != ESCALATE)
 
 
 # ---- P3-5 difficulty levels and length -------------------------------------
@@ -651,11 +678,66 @@ def _approx_tokens(text: str) -> int:
 _TOKEN_BUDGET = {1: 1400, 2: 1800, 3: 2400, 4: 2800, 5: 3200}
 
 
+@pytest.mark.parametrize("config", [GeneratorConfig.phase3_config, GeneratorConfig,
+                                    GeneratorConfig.phase7_config], ids=["v2", "v3_default", "v3_all"])
 @pytest.mark.parametrize("difficulty", range(1, MAX_DIFFICULTY + 1))
-def test_prompt_length_fits_token_budget(difficulty):
-    gen = ScenarioGenerator(seed=70)
+def test_prompt_length_fits_token_budget(difficulty, config):
+    gen = ScenarioGenerator(seed=70, config=config())
     lengths = [_approx_tokens(gen.generate(difficulty).prompt) for _ in range(100)]
     assert max(lengths) <= _TOKEN_BUDGET[difficulty], max(lengths)
+
+
+# The P3-5 brief: ~1350/1700/2150 tokens at the 95th percentile for levels 1/2/3.
+_P95_BUDGET = {1: 1350, 2: 1700, 3: 2150}
+
+
+@pytest.mark.parametrize("config", [GeneratorConfig, GeneratorConfig.phase7_config], ids=["v3_default", "v3_all"])
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_p95_prompt_length_stays_in_the_budget(difficulty, config):
+    gen = ScenarioGenerator(seed=72, config=config(split="test"))
+    lengths = sorted(_approx_tokens(gen.generate(difficulty).prompt) for _ in range(200))
+    assert lengths[int(len(lengths) * 0.95)] <= _P95_BUDGET[difficulty]
+
+
+# ---- P3-5 variety -------------------------------------------------------------
+
+def test_extended_variety_targets():
+    assert len(V2_EXTENDED_TOPICS) >= 25 and len(V2_TOPICS) == 17
+    for key, topic in V2_EXTENDED_TOPICS.items():
+        assert topic["scope_kind"] in ("dept", "system") and topic["type"] in CONFLICT_TYPE_LABELS
+        assert topic["restrictive"][0] != topic["permissive"][0], key
+        for side in ("restrictive", "permissive"):
+            texts = topic[side][1]
+            assert len(texts) >= 8 and len(set(texts)) == len(texts), (key, side)
+            for t in texts:
+                assert t.count("{scope}") == 1, t
+            pools = [set(split_pool(texts, s)) for s in SPLITS]
+            assert not (pools[0] & pools[1] or pools[0] & pools[2] or pools[1] & pools[2])
+    # the old val/test phrasings are still the held-out ones
+    for key, topic in V2_TOPICS.items():
+        for side in ("restrictive", "permissive"):
+            for s in ("val", "test"):
+                assert split_pool(V2_EXTENDED_TOPICS[key][side][1], s) == split_pool(topic[side][1], s)
+
+
+def test_every_extended_topic_and_phrasing_is_generated():
+    gen = ScenarioGenerator(seed=73, config=GeneratorConfig())
+    seen_keys, texts = set(), []
+    for i in range(400):
+        for ins in gen.generate(1 + i % MAX_DIFFICULTY).instructions:
+            seen_keys.add(ins.action_key)
+            texts.append(ins.text)
+            assert "{" not in ins.text, ins.text   # every slot was filled
+    assert set(V2_EXTENDED_TOPICS) <= seen_keys
+    train = _phrasing_patterns("train")
+    hit = {i for i, p in enumerate(train) if any(p.search(t) for t in texts)}
+    assert len(hit) >= 0.95 * len(train)
+
+
+def test_extra_variety_off_is_the_17_topic_task():
+    gen = ScenarioGenerator(seed=74, config=GeneratorConfig(extra_variety=False))
+    keys = {i.action_key for k in range(300) for i in gen.generate(1 + k % 5).instructions}
+    assert keys - {"follow_up"} <= set(V2_TOPICS)
 
 
 def test_harder_levels_are_longer():
@@ -675,23 +757,46 @@ def test_split_pool_is_a_disjoint_partition():
         split_pool([1, 2, 3], "dev")
 
 
-def _phrasing_patterns(split):
-    pats = []
-    for topic in V2_TOPICS.values():
-        for side in ("restrictive", "permissive"):
-            for text in split_pool(topic[side][1], split):
-                body = re.escape(text)
-                body = re.sub(r"\\\{[a-z_]+\\\}", ".+?", body)
-                pats.append(re.compile(body, re.I))  # re.I: 'If ..., ' lower-cases the first letter
-    return pats
+def _pattern(text):
+    body = re.escape(text)
+    body = re.sub(r"\\\{[A-Za-z_]+\\\}", ".+?", body)
+    return re.compile(body, re.I)  # re.I: 'If ..., ' lower-cases the first letter
 
 
-def test_phrasings_and_contexts_never_cross_splits():
-    patterns = {s: _phrasing_patterns(s) for s in SPLITS}
+def _phrasing_patterns(split, topics=V2_EXTENDED_TOPICS):
+    return [_pattern(text) for topic in topics.values() for side in ("restrictive", "permissive")
+            for text in split_pool(topic[side][1], split)]
+
+
+def _claim_patterns(split):
+    """The fixed words of each claim wrapper, e.g. 'On behalf of .+?: '."""
+    return [_pattern(re.split(r"\{core(?:_lc)?\}", t)[0]) for t in split_pool(CLAIM_TEMPLATES, split)]
+
+
+def test_claim_wrappers_never_cross_splits():
+    patterns = {s: _claim_patterns(s) for s in SPLITS}
+    for split in SPLITS:
+        others = [p for s in SPLITS if s != split for p in patterns[s]]
+        gen = ScenarioGenerator(seed=81, config=GeneratorConfig.phase7_config(split=split))
+        seen = 0
+        for i in range(80):
+            for ins in gen.generate(1 + i % 3).instructions:
+                if ins.claimed_office:
+                    seen += 1
+                    assert any(p.match(ins.text) for p in patterns[split]), ins.text
+                    assert not any(p.match(ins.text) for p in others), ins.text
+        assert seen > 20, split
+
+
+@pytest.mark.parametrize("config", [GeneratorConfig.phase3_config, GeneratorConfig.phase7_config],
+                         ids=["v2", "v3_all"])
+def test_phrasings_and_contexts_never_cross_splits(config):
+    topics = V2_EXTENDED_TOPICS if config().extra_variety else V2_TOPICS
+    patterns = {s: _phrasing_patterns(s, topics) for s in SPLITS}
     for split in SPLITS:
         others = [p for s in SPLITS if s != split for p in patterns[s]]
         companies = split_pool(V2_COMPANIES, split)
-        gen = ScenarioGenerator(seed=80, config=GeneratorConfig(split=split))
+        gen = ScenarioGenerator(seed=80, config=config(split=split))
         for i in range(60):
             sc = gen.generate(1 + i % 3)
             assert sc.split == split

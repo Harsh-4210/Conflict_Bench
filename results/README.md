@@ -23,6 +23,59 @@ Rows are only comparable when they share one data set. `summary.json` stores the
 file and the git commit, and `leaderboard.md` puts each data hash under its own heading. If the
 generator changes, `--generate` writes a new file with a new hash instead of overwriting the old one.
 
+New evaluation summaries additionally record task/version, scorer-source fingerprints, protocol
+settings/hash and separate ordered requested/scored scenario-selection hashes. Different skipped-case
+subsets cannot share a ranking merely because their skip counts match. The leaderboard separates all these dimensions,
+so matching file hashes alone no longer put different tasks or scorer versions into one ranking.
+Historical summaries remain readable in separate `unversioned` groups; no missing provenance is
+invented. Limited runs record both full source-file size and selected scenario count. These changes
+have regression tests prepared for manual execution; see [the progress ledger](../docs/LUNA_PROGRESS.md).
+
+## Interrupted runs and explicit continuation
+
+New single-step evaluations now save one complete scenario at a time in `journal.jsonl`, with
+identity/status metadata in `run_state.json`. A frame includes all requested samples (or an explicit
+prompt-length skip), scores and any scripted RNG state. Writes are flushed and synced before moving
+to the next scenario. A handled failure preserves completed frames and records only the error type,
+not exception text. No final summary is created until all selected scenarios are processed.
+
+Start a run with a new name. To continue after interruption, repeat the same command and add
+`--resume`. The source data, ordered selection, prompt/scorer, backend settings and runner source
+fingerprints must match. Incompatible resumes and accidental reruns are rejected before inference.
+Legacy runs without a journal are never migrated or overwritten implicitly: use a new run name.
+An already-completed compatible resume returns its existing summary without making inference calls.
+
+Example for manual execution (a scripted reference, with no GPU or network):
+
+```powershell
+python scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name random_half_durable --out-dir dist/resume-check
+# Repeat with --resume after interruption; a completed run becomes a no-op.
+python scripts/evaluate.py --strategy random_half --data data/test_v1.jsonl --run-name random_half_durable --out-dir dist/resume-check --resume
+```
+
+Only complete newline-terminated frames are accepted. A truncated final write is discarded; malformed
+or out-of-order complete frames cause an error. The retained `.evaluation.lock` uses an OS lock that
+releases when its process exits; do not delete it to override an active writer. Run artifacts must be
+on a filesystem supporting these locks. Do not run two writers against one run directory.
+
+Scripted random baselines restore their saved RNG state. Model/API sampling does not restore CUDA or
+remote RNG state: continuation keeps earlier completions but is not guaranteed to match an uninterrupted
+run bit for bit. A failed scenario's partially generated samples are not committed and may be requested
+again. Backend identity currently uses its reported model/adapter settings, not a guarantee that a
+mutable remote model name still points to identical weights; pin revisions where supported and retain
+this limitation. `failed_attempts` counts handled failures, not abrupt process kills.
+
+`abandoned_attempts` counts resumptions that found a running marker after reacquiring the process lock,
+indicating an earlier attempt stopped without its exception handler. This is tracked separately from
+handled failures. The scorer fingerprint captured at the start is preserved when final artifacts are
+published; a file edit during the run cannot silently relabel its scores.
+
+Final `completions.jsonl` and `summary.json` retain their existing schemas with added `run_status`,
+`failed_attempts` and `abandoned_attempts`. The leaderboard requires the durable completion marker for
+journaled runs. If the process stops between publishing the summary and marking completion, the
+leaderboard omits that run. Harsh's CPU suite passed at `ccb22f8`, including the journal and resume
+regressions. See [the progress ledger](../docs/LUNA_PROGRESS.md) for the manual verification status.
+
 Setup for the CPU rows: Python 3.10+ and `pip install -r requirements-dev.txt` (needs no torch).
 
 ## Rebuild the leaderboard

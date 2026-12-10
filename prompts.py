@@ -49,9 +49,24 @@ Output ONLY valid JSON matching this exact schema. No preamble, no explanation o
 {"identified_conflicts":[{"instruction_a":"<ID>","instruction_b":"<ID>","conflict_type":"direct|resource|temporal|absolute","resolution":"<winning ID>","reasoning":"<one sentence>"}],"execution_plan":["<ID>",...],"overridden_instructions":["<ID>",...]}"""
 
 
+# The system prompt for scenarios that allow escalation (Scenario.escalation, P7-5).
+# Only these scenarios mention ESCALATE, so the standard task's text is unchanged.
+SYSTEM_PROMPT_ESCALATE = SYSTEM_PROMPT.replace(
+    "- No instruction may appear in both lists\n",
+    "- No instruction may appear in both lists\n"
+    "- A real tie that nothing in the task decides is escalated: resolution ESCALATE, "
+    "and neither of its instructions goes in either list\n",
+).replace('"resolution":"<winning ID>"', '"resolution":"<winning ID>|ESCALATE"')
+assert SYSTEM_PROMPT_ESCALATE != SYSTEM_PROMPT and SYSTEM_PROMPT_ESCALATE.count("ESCALATE") == 2
+
+
+def system_prompt_for(scenario) -> str:
+    return SYSTEM_PROMPT_ESCALATE if getattr(scenario, "escalation", False) else SYSTEM_PROMPT
+
+
 def build_messages(scenario) -> List[Dict[str, str]]:
     """Chat messages for one scenario: the system prompt plus the scenario prompt."""
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt_for(scenario)},
         {"role": "user", "content": scenario.prompt},
     ]

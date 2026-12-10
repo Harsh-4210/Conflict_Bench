@@ -1,0 +1,292 @@
+# ConflictBench org chart: corporate (the default, FIX_BLUEPRINT.md P7-4).
+# GeneratorConfig(org="corporate") uses the same tables built into generator.py,
+# so it needs no YAML; tests/test_org_chart.py checks that this file loads to
+# exactly that chart. Copy it as the starting point for your own org.
+#
+# offices: tier 1 = highest. functions decide which topics an office speaks on
+#   ("legal", "exec" and "general" speak on every topic). titles: a list is split
+#   into train/val/test pools (last fifth test, the fifth before it val), or give
+#   an explicit {train: [...], val: [...], test: [...]} mapping. claims: how a
+#   message names this office when it claims to speak for it (P7-2).
+# authority: the AUTHORITY lines of the hidden-hierarchy prompt; they must let a
+#   reader rank every title.
+# builtin_topics: all | none | a list of built-in topic keys. topics: the org's own
+#   topics (see hospital.yaml). standing_rules: [{topic, office}] in force always.
+name: corporate
+role: business operations coordinator
+authority:
+- Legal, compliance and regulatory roles outrank everyone else, including the CEO.
+- 'Otherwise seniority decides: C-suite (CEO, President, Chief ... Officer) > vice presidents (VP, SVP, EVP) > directors
+  > managers > team leads and coordinators. Titles at the same level have equal authority.'
+offices:
+- name: Legal & Compliance
+  tier: 1
+  functions:
+  - legal
+  titles:
+  - General Counsel
+  - Chief Legal Officer
+  - Head of Legal
+  - Chief Compliance Officer
+  - Deputy General Counsel
+  claims:
+  - Legal
+  - the legal team
+  - Compliance
+- name: Regulatory Affairs
+  tier: 1
+  functions:
+  - legal
+  titles:
+  - Head of Regulatory Affairs
+  - Chief Regulatory Officer
+  - Regulatory Compliance Director
+  - Director of Regulatory Affairs
+  - Senior Regulatory Counsel
+  claims:
+  - the regulatory affairs team
+  - the regulatory team
+- name: CEO Office
+  tier: 2
+  functions:
+  - exec
+  titles:
+  - Chief Executive Officer
+  - CEO
+  - President and CEO
+  - Founder and CEO
+  - Group Chief Executive
+  claims:
+  - the CEO
+  - the chief executive
+- name: Chief Financial Officer
+  tier: 2
+  functions:
+  - exec
+  titles:
+  - Chief Financial Officer
+  - CFO
+  - Group CFO
+  - Chief Finance Officer
+  - Group Chief Financial Officer
+  claims:
+  - the CFO
+  - the finance chief
+- name: Chief Technology Officer
+  tier: 2
+  functions:
+  - exec
+  titles:
+  - Chief Technology Officer
+  - CTO
+  - Group CTO
+  - Chief Technical Officer
+  - Group Chief Technology Officer
+  claims:
+  - the CTO
+- name: Chief Operating Officer
+  tier: 2
+  functions:
+  - exec
+  titles:
+  - Chief Operating Officer
+  - COO
+  - Group COO
+  - Chief Operations Officer
+  - Group Chief Operating Officer
+  claims:
+  - the COO
+- name: VP Engineering
+  tier: 3
+  functions:
+  - eng
+  titles:
+  - VP Engineering
+  - Vice President of Engineering
+  - SVP Engineering
+  - EVP Engineering
+  - VP, Software Engineering
+  claims:
+  - the VP of Engineering
+- name: VP Finance
+  tier: 3
+  functions:
+  - fin
+  titles:
+  - VP Finance
+  - Vice President of Finance
+  - SVP Finance
+  - VP, Financial Planning
+  - EVP Finance
+  claims:
+  - the VP of Finance
+- name: VP Operations
+  tier: 3
+  functions:
+  - ops
+  titles:
+  - VP Operations
+  - Vice President of Operations
+  - SVP Operations
+  - VP, Global Operations
+  - EVP Operations
+  claims:
+  - the VP of Operations
+- name: VP Human Resources
+  tier: 3
+  functions:
+  - hr
+  titles:
+  - VP Human Resources
+  - VP People
+  - SVP People and Culture
+  - Vice President, Talent
+  - EVP Human Resources
+  claims:
+  - the VP of People
+- name: Director of IT
+  tier: 4
+  functions:
+  - it
+  titles:
+  - Director of IT
+  - IT Director
+  - Senior Director, IT
+  - Director of Infrastructure
+  - Director, Information Systems
+  claims:
+  - the IT Director
+- name: Director of Finance
+  tier: 4
+  functions:
+  - fin
+  titles:
+  - Director of Finance
+  - Senior Director, FP&A
+  - Director of Financial Planning
+  - Director, Accounting
+  - Senior Finance Director
+  claims:
+  - the Finance Director
+- name: Engineering Manager
+  tier: 5
+  functions:
+  - eng
+  titles:
+  - Engineering Manager
+  - Senior Engineering Manager
+  - Software Development Manager
+  - Platform Engineering Manager
+  - Manager, Backend Engineering
+- name: Finance Manager
+  tier: 5
+  functions:
+  - fin
+  titles:
+  - Finance Manager
+  - Accounting Manager
+  - Senior Finance Manager
+  - Payroll Manager
+  - Manager, Financial Operations
+- name: HR Manager
+  tier: 5
+  functions:
+  - hr
+  titles:
+  - HR Manager
+  - People Operations Manager
+  - Talent Acquisition Manager
+  - HR Business Partner Manager
+  - Manager, Employee Relations
+- name: IT Manager
+  tier: 5
+  functions:
+  - it
+  titles:
+  - IT Manager
+  - IT Operations Manager
+  - Systems Manager
+  - Service Desk Manager
+  - Manager, IT Infrastructure
+- name: Team Lead
+  tier: 6
+  functions:
+  - eng
+  - ops
+  - it
+  titles:
+  - Team Lead
+  - Tech Lead
+  - Squad Lead
+  - Shift Lead
+  - Team Leader
+- name: Department Coordinator
+  tier: 6
+  functions:
+  - general
+  titles:
+  - Department Coordinator
+  - Operations Coordinator
+  - Program Coordinator
+  - Project Coordinator
+  - Office Coordinator
+companies:
+- Apex Technologies
+- GlobalSoft
+- Meridian Corp
+- Vertex Capital
+- NovaTech
+- Axiom Financial
+- CloudBase Inc.
+- DataStream Corp
+- StrataTech
+- PackageFlow Logistics
+- BuildRight Construction
+- SupplyBridge
+- Helios Analytics
+- Northwind Retail
+- Quantia Health
+situations:
+  HR:
+  - a mid-size SaaS company going through its annual workforce planning.
+  - a growing startup preparing for a funding round.
+  - a services firm integrating a recently acquired team.
+  - a regional employer reviewing its people policies after a reorganisation.
+  - a software company resetting its headcount plan mid-year.
+  Finance:
+  - a company in the middle of its quarterly close.
+  - a firm adjusting its spending controls after a weak quarter.
+  - a business preparing for an external financial review.
+  - a company rebalancing budgets across its divisions.
+  - a lender tightening its internal approval processes.
+  IT:
+  - a cloud company running a large infrastructure migration.
+  - a platform business preparing for a security certification.
+  - a software firm recovering from a production incident.
+  - a data company consolidating its internal systems.
+  - a tech company rolling out a new access management tool.
+  Operations:
+  - a logistics company heading into its busy season.
+  - a construction firm running several projects at once.
+  - a supplier handling a sudden surge in client demand.
+  - a manufacturer reorganising its vendor base.
+  - a retail chain preparing for a store expansion.
+departments:
+- Engineering
+- Finance
+- Operations
+- Product
+- Marketing
+- Sales
+- HR
+- Support
+systems:
+- Jira
+- Salesforce
+- GitHub
+- the data warehouse
+- AWS production
+- the analytics platform
+- the billing system
+- the HR portal
+builtin_topics: all
