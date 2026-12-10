@@ -15,6 +15,7 @@ import hashlib
 import json
 import random
 import statistics
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,20 @@ RESULTS = ROOT / "results"
 SAVED = sorted(p.parent.name[: -len("__test_v1")] for p in RESULTS.glob("*__test_v1/summary.json")
                if json.loads(p.read_text(encoding="utf-8")).get("backend") != "model")
 SAVED_MULTISTEP = sorted(p.parent.name[len("multistep_"):] for p in RESULTS.glob("multistep_*/summary.json"))
+
+# The saved runs were scored on Python 3.12. From 3.12 the built-in sum() of floats uses
+# compensated summation, so verifier.score's weighted sum can differ in the last bit on
+# older Pythons. Rarely that flips the composite's 4-decimal rounding by 0.0001 (a few
+# test_v1 scenarios on 3.10/3.11). Match exactly on 3.12+; elsewhere allow up to
+# MAX_ROUNDING_FLIPS such steps within the scenarios averaged.
+EXACT = sys.version_info >= (3, 12)
+MAX_ROUNDING_FLIPS = 5
+
+
+def _same_mean(got: float, saved: float, n: int) -> bool:
+    if EXACT:
+        return got == saved
+    return abs(got - saved) <= MAX_ROUNDING_FLIPS * 0.0001 / n + 1e-12
 
 
 @pytest.fixture(scope="module")
@@ -63,9 +78,9 @@ def test_saved_test_v1_scores_are_reproduced_exactly(name, test_v1):
         c = score(fn(sc, rng), sc).composite
         composites.append(c)
         by_diff.setdefault(str(sc.difficulty), []).append(c)
-    assert statistics.fmean(composites) == summary["composite"]["mean"], name
+    assert _same_mean(statistics.fmean(composites), summary["composite"]["mean"], len(composites)), name
     for d, entry in summary["per_difficulty"].items():
-        assert statistics.fmean(by_diff[d]) == entry["mean"], (name, d)
+        assert _same_mean(statistics.fmean(by_diff[d]), entry["mean"], len(by_diff[d])), (name, d)
 
 
 def test_new_strategies_on_test_v1(test_v1):
